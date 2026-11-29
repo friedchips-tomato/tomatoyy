@@ -6,6 +6,13 @@ import { createTourismHandler } from './tourism.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const guide = resolve(here, '../../prototype-paper');
+const guide3d = resolve(here, '../../prototype-paper-3d-full-coarse');
+export const guide3dPrefix = '/prototype-paper-3d-full-coarse/';
+export const guide3dFiles = new Set([
+  'index.html', 'paper.css', 'styles.css', 'app.js', 'atlas.js', 'scene3d.js', 'data/points.js',
+  'assets/edge-paper.png', 'assets/edge-paper2.png', 'assets/map.jpg', 'assets/map-top.png',
+  ...['qimingli', 'haiguan', 'museum', 'shuibutou', 'qilou', 'xinshi', 'xuding'].map(name => 'assets/card-' + name + '.jpg')
+]);
 const limit = 15794176;
 const types = { '.html':'text/html; charset=utf-8', '.js':'text/javascript; charset=utf-8', '.css':'text/css; charset=utf-8', '.png':'image/png', '.jpg':'image/jpeg', '.jpeg':'image/jpeg', '.webp':'image/webp', '.svg':'image/svg+xml', '.woff2':'font/woff2' };
 
@@ -76,9 +83,15 @@ export function createBridge({ upstream, token, metricsToken }) {
         res.writeHead(200, {'Content-Type':types['.js']}).end(script);
         return;
       }
-      const relative = path === '/' ? 'index.html' : decodeURIComponent(path.slice(1));
-      const target = resolve(guide, relative);
-      if (!target.startsWith(guide + sep) || !types[extname(target).toLowerCase()]) { res.writeHead(404).end(); return; }
+      const is3d = path.startsWith(guide3dPrefix);
+      const root = is3d ? guide3d : guide;
+      const relative = decodeURIComponent(path.slice(is3d ? guide3dPrefix.length : 1)) || 'index.html';
+      const target = resolve(root, relative);
+      const type = types[extname(target).toLowerCase()];
+      if (!target.startsWith(root + sep) || !type || (is3d && !guide3dFiles.has(relative))) {
+        res.writeHead(404).end();
+        return;
+      }
       let body = await readFile(target);
       if (target === resolve(guide, 'index.html')) {
         // client.js 用 ES module 导出可测纯函数，因此按 module 脚本注入（module 默认 defer）。
@@ -86,7 +99,7 @@ export function createBridge({ upstream, token, metricsToken }) {
           + (metricsToken ? '<script defer src="/bridge/tourism-client.js"></script>' : '');
         body = Buffer.from(body.toString('utf8').replace('</head>', scripts + '</head>'));
       }
-      res.writeHead(200, {'Content-Type': types[extname(target).toLowerCase()]}).end(body);
+      res.writeHead(200, {'Content-Type': type}).end(body);
     } catch (error) { if (!res.headersSent) res.writeHead(error.code === 'ENOENT' ? 404 : 502, {'Content-Type':'application/json'}).end('{"error":"unavailable"}'); else res.destroy(); }
   });
 }

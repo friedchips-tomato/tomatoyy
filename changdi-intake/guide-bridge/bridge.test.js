@@ -44,3 +44,27 @@ test('只允许配置回环后端', () => {
   assert.throws(() => createBridge({upstream:'https://example.test',token:'test'}));
   assert.throws(() => createBridge({upstream:'http://127.0.0.1:3400',token:''}));
 });
+
+test('3D 地图入口只提供运行资源，接诉脚本只注入游客主页面', async t => {
+  const bridge = createBridge({upstream: 'http://127.0.0.1:1', token: 'synthetic'});
+  t.after(() => {
+    bridge.close();
+    bridge.closeAllConnections();
+  });
+  bridge.listen(0, '127.0.0.1');
+  await once(bridge, 'listening');
+  const origin = `http://127.0.0.1:${bridge.address().port}`;
+  const prefix = origin + '/prototype-paper-3d-full-coarse/';
+  assert.match(await (await fetch(origin)).text(), /\/bridge\/client\.js/);
+  const embedded = await fetch(prefix + 'index.html?embed=guide');
+  assert.equal(embedded.status, 200);
+  const html = await embedded.text();
+  assert.match(html, /scene3d\.js/);
+  assert.doesNotMatch(html, /\/bridge\/(?:client|tourism-client)\.js/);
+  const scene = await fetch(prefix + 'scene3d.js');
+  assert.equal(scene.status, 200);
+  assert.match(scene.headers.get('content-type'), /^text\/javascript/);
+  await scene.body.cancel();
+  assert.equal((await fetch(prefix + 'tests/verify-full-coarse.cjs')).status, 404);
+  assert.equal((await fetch(prefix + 'screenshots/qa-full/full-393-flat-100.png')).status, 404);
+});

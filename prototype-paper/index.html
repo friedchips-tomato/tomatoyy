@@ -31,8 +31,10 @@
           <div class="seal-row">
             <div class="seals" id="seals" aria-hidden="true"></div>
             <span id="progress-label"></span>
+            <button type="button" id="map-switch" class="button" data-action="switch-map" aria-pressed="false" aria-controls="map-scroll map-3d">3D 地图</button>
           </div>
         </header>
+        <section class="resume-bar" id="resume-bar" aria-label="继续游览" hidden></section>
         <section class="navigation" id="navigation" aria-label="地图导航" hidden></section>
       </div>
 
@@ -47,11 +49,12 @@
           </div>
         </div>
         <p class="map-note-text" id="map-disclaimer"></p>
-        <div class="zoom" role="group" aria-label="地图缩放">
+        <div class="zoom" id="map-zoom-controls" role="group" aria-label="地图缩放">
           <button type="button" data-action="zoom" data-id="1" aria-label="放大地图">+</button>
           <output id="zoom-level" class="sr-only" aria-live="polite">100%</output>
           <button type="button" data-action="zoom" data-id="-1" aria-label="缩小地图">−</button>
         </div>
+        <iframe id="map-3d" title="长堤 3D 地图" hidden></iframe>
       </main>
 
       <div class="paper-bottom">

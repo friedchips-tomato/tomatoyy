@@ -101,18 +101,19 @@ async function checkTourism(page, origin, events) {
     if (attempt) events.push(attempt.body);
   });
   await page.goto(origin);
+  // Keep the second walking result below the fold regardless of local font metrics.
+  await page.addStyleTag({content: '.route-card + .route-card { margin-top: 450px; }'});
   await action('menu','route').click();
   await action('generate').click();
   const cards = page.locator('[data-route-id]');
   await cards.first().waitFor();
   const routeIds = await cards.evaluateAll(items => items.map(card => card.dataset.routeId));
+  assert.deepEqual([...routeIds].sort(), ['R1', 'R2'], 'default walking results must exclude driving route R3');
   const first = await waitForEvent(event => event.type === 'route_exposed' && event.subjectId === routeIds[0]);
   assert.ok(!events.some(event => event.subjectId === routeIds.at(-1)), 'offscreen route must not count yet');
   const second = cards.nth(1);
   await second.scrollIntoViewIfNeeded();
   await waitForEvent(event => event.type === 'route_exposed' && event.subjectId === routeIds[1]);
-  await cards.last().scrollIntoViewIfNeeded();
-  await waitForEvent(event => event.type === 'route_exposed' && event.subjectId === routeIds[2]);
 
   const beforeRedraw = browserPosts.length;
   await page.evaluate(() => {

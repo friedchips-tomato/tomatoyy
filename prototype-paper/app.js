@@ -1,12 +1,31 @@
 (() => {
   "use strict";
 
+  /**
+   * =========================================================================
+   * 乐游蓬江 AI 智慧导览小程序 · 纸质风游客端主逻辑 (app.js)
+   * -------------------------------------------------------------------------
+   * 代码模块导览：
+   *  §1. 常量配置、DOM 选择器与持久化状态 (State & LocalStorage)
+   *  §2. 平面与 3D 地图交互 (视图切换、视口平移缩放、点位点亮与印章收集)
+   *  §3. 多语种语音讲解引擎 (普通话 / 粤语 / 英语，文稿跟随与音频播放)
+   *  §4. 漫游路线与行程单 (3条主题路线规划、到站自动提醒、完成总结)
+   *  §5. 文旅便民服务 (讲解员预约、周边停车预测、游客诉求接入层联动)
+   *  §6. 交互组件与弹窗 (BottomSheet 抽屉式详情卡片、事件监听委托)
+   * =========================================================================
+   */
+
   const data = window.CD_DATA;
   const byId = id => document.getElementById(id);
   const app = byId("app");
   const shell = byId("shell");
   const mapScroll = byId("map-scroll");
   const mapStage = byId("map-stage");
+  const map3d = byId("map-3d");
+  const mapSwitch = byId("map-switch");
+  // 同源 HTTP 优先使用准确 origin；Edge 的 file: 页面只能用 "*"，仍校验消息来源窗口。
+  const mapOrigin = location.protocol === "file:" ? "null" : location.origin;
+  const mapTargetOrigin = mapOrigin === "null" ? "*" : mapOrigin;
   const overlay = byId("overlay");
   const sheet = byId("sheet");
   const sheetBody = byId("sheet-body");
@@ -16,6 +35,52 @@
   const points = new Map(data.points.map(point => [point.id, point]));
   const parking = new Map(data.parking.map(lot => [lot.id, lot]));
   const keyPoints = data.points.filter(point => point.key);
+  // 路线条件筛选：时长档位由示范路线实际时长生成，另加 120 分钟最长档。
+  const durationTiers = (() => {
+    const tiers = [...new Set(data.routes.map(route => route.minutes))].sort((a, b) => a - b);
+    if (!tiers.includes(120)) tiers.push(120);
+    return tiers;
+  })();
+  // 出行方式：drive 标记或首站是停车场，都视为自驾路线。
+  const isDriveRoute = route => Boolean(route.drive) || Boolean(points.get(route.points[0])?.parking);
+  const routeMatchesInterest = (route, interest) => route.tags.some(tag => interest.includes(tag));
+  const interestNeverMatches = interest => !data.routes.some(route => routeMatchesInterest(route, interest));
+  const interestScore = (route, interests) => [...interests].filter(interest => routeMatchesInterest(route, interest)).length;
+  // 每条示范路线绑定的「原生」停车起点（route.points 里第一个停车场点位对应的 lot id）。
+  // 换车场后若与原生起点不同，总时长/距离未核定，不能沿用旧全程数字、原 reason 或停车页的步行时间。
+  const routeNativeParking = new Map(data.routes.map(route => [
+    route.id,
+    route.points.map(id => points.get(id)?.parking).find(Boolean) || null
+  ]));
+  // 导览行为契约：flowId 为 24 位小写十六进制匿名 ID（与接入层/后端契约一致）。
+  const flowIdPattern = /^[a-f0-9]{24}$/;
+  // 由稳定路线 id + 所选车场 lot 重建已采纳行程，复用 55 的路线构造（换起点/步行接驳）。
+  // 换起点且该车场无地图点时，不塞入停车场点位；「未估算」语义由 routeNativeParking 判定。
+  const buildRoute = (routeId, startLot) => {
+    const base = data.routes.find(route => route.id === routeId);
+    if (!base) return null;
+    if (!startLot) return { ...base };
+    const startPoint = data.points.find(point => point.parking === startLot.id);
+    const stops = base.points.filter(id => !points.get(id).parking);
+    return { ...base, start: startLot, points: startPoint ? [startPoint.id, ...stops] : stops };
+  };
+
+  // 从旧存档安全恢复进行中的行程：只信任稳定 ID + 必要状态；损坏/过期/不存在时返回 null，
+  // 绝不触碰卡册、反馈、预约、游记等其它记录。
+  // 站序非法或越界（旧存档 / 数据变化）→ 安全回到第一站，不清除行程；坏路线/坏车场才丢弃。
+  // flowId 仅在符合既有契约（24 位小写十六进制匿名 ID）时续存，无集成/旧存档/坏值一律为空。
+  function restoreRoute(saved) {
+    const snapshot = saved && saved.route && typeof saved.route === "object" ? saved.route : null;
+    if (!snapshot || typeof snapshot.id !== "string" || !data.routes.some(route => route.id === snapshot.id)) return null;
+    const startLot = typeof snapshot.startId === "string" ? parking.get(snapshot.startId) : null;
+    if (typeof snapshot.startId === "string" && !startLot) return null;
+    const route = buildRoute(snapshot.id, startLot);
+    if (!route || !Array.isArray(route.points) || !route.points.length) return null;
+    const index = Number.isInteger(saved.routeIndex) && saved.routeIndex >= 0 && saved.routeIndex < route.points.length
+      ? saved.routeIndex : 0;
+    const flowId = typeof snapshot.flowId === "string" && flowIdPattern.test(snapshot.flowId) ? snapshot.flowId : null;
+    return { route, index, flowId };
+  }
   // 新版与旧版分开保存，互不覆盖；值班运营台读写同一份记录。
   const storageKey = "cd-paper-v1";
   const opsKey = "cd-paper-ops-v1";
@@ -63,11 +128,13 @@
     drag: null,
     audio: null,
     story: null,
-    route: null,
+    route: restoreRoute(saved),
     routePreview: [],
     routeDraft: null,
     routeTimer: 0,
     visitTimer: 0,
+    routeNotice: "",
+    previewing: false,
     flashTimer: 0,
     serviceTab: "guides",
     guideLang: "",
@@ -85,7 +152,16 @@
   function save() {
     try {
       localStorage.setItem(storageKey, JSON.stringify({
-        lang: state.lang, lit: [...state.lit], bookings: state.bookings, requests: state.requests, journal: state.journal
+        lang: state.lang, lit: [...state.lit], bookings: state.bookings, requests: state.requests, journal: state.journal,
+        route: state.route ? {
+          id: state.route.route.id,
+          name: state.route.route.name,
+          minutes: state.route.route.minutes,
+          stationCount: state.route.route.points.length,
+          startId: state.route.route.start ? state.route.route.start.id : null,
+          flowId: typeof state.route.flowId === "string" && flowIdPattern.test(state.route.flowId) ? state.route.flowId : null
+        } : null,
+        routeIndex: state.route ? state.route.index : 0
       }));
     } catch {
       say("浏览器限制本地存储，记录仅在当前页面保留。");
@@ -230,6 +306,7 @@
       app.style.setProperty("--map-image", `url("${image.src}")`);
       sizeMap();
       if (!mapScroll.scrollLeft) mapScroll.scrollLeft = (mapStage.offsetWidth - mapScroll.clientWidth) * .4;
+      if (state.route) moveMap(points.get(state.route.route.points[state.route.index]), false);
       app.querySelectorAll("[data-art]").forEach(cropArt);
     }, () => { byId("map-placeholder").hidden = false; });
   }
@@ -253,7 +330,44 @@
       button.classList.toggle("lit", lit);
       button.setAttribute("aria-label", points.get(id).name + (lit ? "，已点亮" : ""));
     });
+    sync3dMap();
   }
+
+  function sync3dMap() {
+    if (map3d.hidden || !map3d.contentWindow) return;
+    let routes;
+    if (state.story) {
+      routes = [{ points: state.story.story.nodes.map(node => node.point), color: "#b23a2a", active: true }];
+    } else if (state.route && !state.previewing) {
+      routes = [{ points: state.route.route.points, color: state.route.route.color, active: true }];
+    } else {
+      routes = state.routePreview.map(route => ({ points: route.points, color: route.color, active: false }));
+    }
+    map3d.contentWindow.postMessage({ type: "cd-guide-map", routes, lit: [...state.lit] }, mapTargetOrigin);
+  }
+
+  function switchMap() {
+    const show3d = map3d.hidden;
+    map3d.hidden = !show3d;
+    mapScroll.hidden = show3d;
+    byId("map-disclaimer").hidden = show3d;
+    byId("map-zoom-controls").hidden = show3d;
+    mapSwitch.setAttribute("aria-pressed", String(show3d));
+    mapSwitch.textContent = show3d ? "返回平面地图" : "3D 地图";
+    if (show3d) {
+      if (!map3d.hasAttribute("src")) map3d.src = "../prototype-paper-3d-full-coarse/index.html?embed=guide";
+      else sync3dMap();
+    } else {
+      sizeMap();
+    }
+  }
+
+  addEventListener("message", event => {
+    if (map3d.hidden || event.source !== map3d.contentWindow || event.origin !== mapOrigin) return;
+    const { type, id } = event.data || {};
+    if (type === "cd-guide-ready") sync3dMap();
+    else if (type === "cd-guide-point" && points.has(id)) showSheet("point", id, mapSwitch);
+  });
 
   function renderSelected() {
     const selected = state.sheet && ["point", "listen", "detail"].includes(state.sheet.kind) ? state.sheet.id : "";
@@ -267,6 +381,10 @@
   }
 
   function moveMap(point, smooth = true) {
+    if (!map3d.hidden) {
+      map3d.contentWindow?.postMessage({ type: "cd-guide-center", id: point.id, smooth }, mapTargetOrigin);
+      return;
+    }
     const [x, y] = center(point.hotspot);
     mapScroll.scrollTo({
       left: mapStage.offsetWidth * x / 100 - mapScroll.clientWidth / 2,
@@ -277,6 +395,7 @@
 
   // 地图铺满纸下的整块区域（按高度裁宽），缩放在此基础上放大
   function sizeMap() {
+    if (mapScroll.hidden) return;
     const base = Math.max(mapScroll.clientWidth, mapScroll.clientHeight * state.mapRatio);
     mapStage.style.setProperty("--map-zoom", `${Math.round(base * zoomLevels[state.zoom] / 100)}px`);
   }
@@ -315,20 +434,40 @@
           <p><b>${index + 1} / ${ids.length} · ${escape(shortName(points.get(point)))}</b>${escape(text)}</p>
           ${action("›", "story-step", "1", "icon-button", `aria-label="下一节" ${index === ids.length - 1 ? "disabled" : ""}`)}
         </div>`;
-    } else if (state.route) {
+    } else if (state.route && !state.previewing) {
       const { route, index } = state.route;
       drawLine(route.points, route.color, true);
       route.points.forEach((id, step) => addNote(id, step + 1));
       const point = points.get(route.points[index]);
       navigation.innerHTML = `<div class="nav-row">
         <div><span class="kicker">沿街行程 · 第 ${index + 1}/${route.points.length} 站</span><strong>下一站：${escape(shortName(point))}</strong></div>
-        <div class="actions">${action("行程单", "itinerary", "", "button")}${action("到了", "arrived", "", "button primary", state.visitTimer ? "disabled" : "")}</div>
-      </div>${route.start ? `<p class="small">路线起点：${escape(route.start.name)}</p>` : ""}`;
+        <div class="actions">${action("行程单", "itinerary", "", "button")}${action("模拟到站", "arrived", "", "button primary", state.visitTimer ? "disabled" : "")}</div>
+      </div>${route.start ? `<p class="small">路线起点：${escape(route.start.name)}</p>` : ""}${state.routeNotice ? `<p class="route-notice">${escape(state.routeNotice)}</p>` : ""}`;
     } else {
       state.routePreview.forEach(route => drawLine(route.points, route.color));
       navigation.replaceChildren();
     }
-    navigation.hidden = !state.story && !state.route;
+    navigation.hidden = !state.story && !(state.route && !state.previewing);
+    renderResumeBar();
+    sync3dMap();
+  }
+
+  function resumeBarInner() {
+    const { route, index } = state.route;
+    return `<div class="resume-info"><span class="kicker">继续游览</span>
+      <strong>${escape(route.name)} · 第 ${index + 1} 站 / 共 ${route.points.length} 站</strong></div>
+      <div class="actions">${action("继续", "resume", "", "button primary")}${action("结束行程", "end-route", "", "button")}</div>`;
+  }
+
+  function renderResumeBar() {
+    const bar = byId("resume-bar");
+    if (!state.route) {
+      bar.hidden = true;
+      bar.replaceChildren();
+      return;
+    }
+    bar.hidden = false;
+    bar.innerHTML = resumeBarInner();
   }
 
   function addNote(id, number) {
@@ -353,7 +492,7 @@
   const sheetTitles = {
     route: ["沿街行程单", "按兴趣排一条路"], "route-results": ["三条候选路线", "推荐"], itinerary: ["行程单", "沿街行程"],
     scan: ["扫码到站", "演示"], services: ["服务", "游客服务"], booking: ["预约讲解员", "服务 · 讲解"],
-    "booking-success": ["预约已提交", "服务 · 讲解"], "feedback-success": ["反馈已受理", "服务 · 反馈"],
+    "booking-success": ["预约已提交", "服务 · 讲解"],
     mine: ["我的", "本机记录"], journal: ["游记回听", "我的"], complete: ["路线完成", "沿街行程"]
   };
 
@@ -366,6 +505,10 @@
     if (!state.sheet && !state.reward) state.returnFocus = origin;
     if (state.sheet?.kind === "route" && kind !== "route-results") clearTimeout(state.routeTimer);
     state.sheet = { kind, id };
+    if (kind !== "route-results" && state.previewing) {
+      state.previewing = false;
+      renderNavigation();
+    }
     const opening = overlay.hidden;
     overlay.hidden = false;
     syncModal();
@@ -381,6 +524,7 @@
       clearTimeout(state.routeTimer);
       state.routeTimer = 0;
     }
+    if (state.sheet.kind === "route-results") state.previewing = false;
     state.sheet = null;
     overlay.hidden = true;
     sheet.style.removeProperty("--sheet-drag");
@@ -389,6 +533,7 @@
     byId("sheet-kicker").textContent = "";
     sheetBody.replaceChildren();
     syncModal();
+    renderNavigation();
     updateTabbar();
     renderSelected();
     if (restore) focus(state.returnFocus);
@@ -398,7 +543,7 @@
     const kind = state.sheet?.kind;
     const tab = {
       route: "route", "route-results": "route", itinerary: "route", complete: "route", scan: "scan", services: "services",
-      booking: "services", "booking-success": "services", "feedback-success": "services", mine: "mine", journal: "mine"
+      booking: "services", "booking-success": "services", mine: "mine", journal: "mine"
     }[kind];
     app.querySelectorAll('[data-action="menu"]').forEach(button => {
       button.setAttribute("aria-expanded", button.dataset.id === tab);
@@ -477,7 +622,6 @@
       case "services": return renderServices();
       case "booking": return renderBooking(id);
       case "booking-success": return renderBookingSuccess();
-      case "feedback-success": return renderFeedbackSuccess(id);
       case "mine": return renderMine();
       case "journal": return renderJournal();
       case "complete": return `<div class="complete-seal" aria-hidden="true">走完<br>长堤</div>
@@ -567,40 +711,59 @@
   }
 
   function openRoute(start = null) {
-    const pf = parkingRuntime();
-    const now = (pf && pf.demoNow) || "2026-04-10T14:00:00+08:00";
     state.routeDraft = {
-      interests: new Set(), minutes: 60, mode: start ? "drive" : "walk", start, loading: false,
-      arriveAt: addIsoMinutes(now, 30), preference: state.parkingPreference || "save_time"
+      interests: new Set(), minutes: 60, mode: start ? "drive" : "walk", start, loading: false
     };
     showSheet("route");
   }
 
   function renderRouteForm() {
-    const { interests, minutes, mode, start, loading, arriveAt, preference } = state.routeDraft;
+    const { interests, minutes, mode, start, loading } = state.routeDraft;
     if (loading) {
       return '<p role="status" class="small">正在排行程</p>' + '<div class="card skeleton" aria-hidden="true"><span></span><span></span><span></span></div>'.repeat(3);
     }
+    const never = data.interests.filter(interestNeverMatches);
     return `
       <fieldset><legend>① 想看什么（可多选）</legend><div class="chips">
-        ${data.interests.map(interest => chip(interest, "interest", interest, interests.has(interest))).join("")}
-      </div></fieldset>
-      <fieldset><legend>② 打算走多久</legend><div class="chips">
-        ${[30, 60, 120].map(value => chip(value + " 分钟", "duration", value, value === minutes)).join("")}
+        ${data.interests.map(interest => action(interest, "interest", interest, "chip" + (interestNeverMatches(interest) ? " off" : ""), `aria-pressed="${interests.has(interest)}"`)).join("")}
+      </div>${never.length ? `<p class="small">「${never.map(escape).join("」「")}」暂无可匹配的示范路线，只作排序参考。</p>` : ""}</fieldset>
+      <fieldset><legend>② 最多游览多久</legend><p class="small">只显示时长不超过这个数的示范路线</p><div class="chips">
+        ${durationTiers.map(value => chip(value + " 分钟", "duration", value, value === minutes)).join("")}
       </div></fieldset>
       <fieldset><legend>③ 怎么来</legend><div class="chips">
         ${chip("步行", "transport", "walk", mode === "walk")}${chip("自驾", "transport", "drive", mode === "drive")}
       </div></fieldset>
-      ${mode === "drive" ? `<fieldset><legend>④ 到达时刻与偏好</legend>
-        <label class="field">到达时刻<input type="time" data-route-arrive value="${escape(isoTime(arriveAt))}" aria-label="到达时刻"></label>
-        <div class="chips">
-          ${chip("省总时间", "route-preference", "save_time", preference === "save_time")}
-          ${chip("少走路", "route-preference", "less_walking", preference === "less_walking")}
-        </div>
-      </fieldset>` : ""}
-      ${start && mode === "drive" ? `<p class="small">路线起点：${escape(start.name)}（自驾 · 停车推荐作为起点）</p>` : ""}
-      ${action("排出三条路线", "generate", "", "button primary wide")}
-      <p class="small">演示版：三条路线来自预设数据，时长与距离为示意。</p>`;
+      ${start && mode === "drive" ? `<p class="small">起点：${escape(start.name)}</p>` : ""}
+      ${action("按这个条件找路线", "generate", "", "button primary wide")}
+      <p class="small">演示版：时长与距离为示意值；结果只显示满足条件的路线。</p>`;
+  }
+
+  function computeRoutePreview() {
+    const draft = state.routeDraft;
+    const mode = draft.mode;
+    const start = mode === "drive" ? draft.start : null;
+    const matches = route =>
+      route.minutes <= draft.minutes && (mode === "drive" ? isDriveRoute(route) : !isDriveRoute(route));
+    const score = route => interestScore(route, draft.interests);
+    state.routePreview = data.routes
+      .filter(matches)
+      .sort((a, b) => score(b) - score(a)
+        || a.meters - b.meters
+        || Math.abs(a.minutes - draft.minutes) - Math.abs(b.minutes - draft.minutes)
+        || (a.id < b.id ? -1 : 1))
+      .map(route => {
+        if (!start) return route;
+        const startPoint = data.points.find(point => point.parking === start.id);
+        const stops = route.points.filter(id => !points.get(id).parking);
+        return { ...route, start, points: startPoint ? [startPoint.id, ...stops] : stops };
+      });
+    state.story = null;
+    // 只浏览候选，不覆盖进行中的行程；候选与活动行程的区分见 renderNavigation / routeCard。
+    state.previewing = true;
+    recommendation = window.CD_TOURISM
+      ? { flowId: window.CD_TOURISM.newId(), exposed: new Set() }
+      : null;
+    renderNavigation();
   }
 
   function generateRoutes() {
@@ -610,25 +773,7 @@
     focus(sheet);
     state.routeTimer = setTimeout(() => {
       state.routeTimer = 0;
-      const start = draft.mode === "drive" ? draft.start : null;
-      const startPoint = start && data.points.find(point => point.parking === start.id);
-      const score = route => route.tags.filter(tag => [...draft.interests].some(interest => interest.includes(tag))).length;
-      state.routePreview = data.routes
-        .slice()
-        .sort((a, b) => (draft.mode === "drive" ? Number(Boolean(b.drive)) - Number(Boolean(a.drive)) : 0)
-          || score(b) - score(a)
-          || Math.abs(a.minutes - draft.minutes) - Math.abs(b.minutes - draft.minutes))
-        .map(route => {
-          if (!start) return route;
-          const stops = route.points.filter(id => !points.get(id).parking);
-          return { ...route, start, points: startPoint ? [startPoint.id, ...stops] : stops };
-        });
-      state.story = null;
-      state.route = null;
-      recommendation = window.CD_TOURISM
-        ? { flowId: window.CD_TOURISM.newId(), exposed: new Set() }
-        : null;
-      renderNavigation();
+      computeRoutePreview();
       showSheet("route-results");
     }, 800);
   }
@@ -637,22 +782,79 @@
     return `<ol class="route-stops" style="--route-color:${escape(color)}">${ids.map(id => `<li>${escape(shortName(points.get(id)))}</li>`).join("")}</ol>`;
   }
 
+  function nextAvailableTier(minutes) {
+    const mode = state.routeDraft?.mode;
+    for (const tier of durationTiers) {
+      if (tier <= minutes) continue;
+      if (data.routes.some(route => route.minutes <= tier
+        && (mode === "drive" ? isDriveRoute(route) : !isDriveRoute(route)))) return tier;
+    }
+    return null;
+  }
+
+  function routeCard(route, index, changed) {
+    const meta = changed
+      ? `<p class="small">街区游览段时长待估算 · 距离待估算</p>`
+      : `<p class="small">${route.minutes} 分钟 · ${route.meters} 米 · ${route.points.length} 站</p>`;
+    const reason = changed
+      ? `<p class="small">${route.minutes} 分钟为原路线筛选参考口径，换起点后总耗时未核定。</p>`
+      : `<p>${escape(route.reason)}</p>`;
+    const isCurrent = state.route && state.route.route.id === route.id;
+    return `<article class="card route-card" data-route-id="${escape(route.id)}" style="--route-color:${escape(route.color)}">
+      <div class="row"><span class="route-no">第${numerals[index]}条</span><span class="small"><i class="route-swatch"></i>地图上的${index ? "另一条" : "这条"}虚线</span></div>
+      <div class="row"><div class="route-name"><h3>${escape(route.name)}</h3>${isCurrent ? '<span class="status-tag">当前行程</span>' : ""}</div>${action("按这条走", "adopt", route.id, "button primary")}</div>
+      ${meta}
+      ${stopList(route.points, route.color)}
+      ${reason}
+    </article>`;
+  }
+
   function renderRouteResults() {
+    const draft = state.routeDraft;
     const start = state.routePreview.find(route => route.start)?.start;
+    if (!state.routePreview.length) {
+      const next = nextAvailableTier(draft.minutes);
+      const relax = next === null
+        ? action("已是最长选项", "route-relax", "", "button primary wide", "disabled")
+        : action(`放宽到 ${next} 分钟`, "route-relax", next, "button primary wide");
+      return `
+        <div class="empty-state card">
+          <h3>当前没有符合条件的示范路线</h3>
+          <p>演示数据只有 3 条路线。你可以把时间放宽，或先只逛一个点位。</p>
+          <div class="actions">${relax}${action("只看一个点位", "route-single-point", "", "button wide")}</div>
+        </div>`;
+    }
+    const interestsSelected = [...draft.interests];
+    const allZero = interestsSelected.length > 0
+      && state.routePreview.every(route => interestScore(route, interestsSelected) === 0);
+    const changedOrigin = Boolean(start) && state.routePreview.some(route => routeNativeParking.get(route.id) !== start.id);
+    const modeLabel = draft.mode === "drive" ? "自驾" : "步行";
+    const countLine = changedOrigin
+      ? `<p class="small">按原示范时长筛出的候选 · 新起点总耗时未知</p>`
+      : `<p class="small">共 ${state.routePreview.length} 条满足「最多 ${draft.minutes} 分钟 · ${modeLabel}」的示范路线</p>`;
+    const footer = changedOrigin
+      ? `<p class="small">演示版：时长与距离为示意值；换起点后总耗时未核定。</p>`
+      : `<p class="small">演示版：时长与距离为示意值；每条路线均已满足你选的时长上限。</p>`;
     return `
-      ${start ? `<p class="small">路线起点：${escape(start.name)}${data.points.some(point => point.parking === start.id) ? "" : "（地图暂无此停车点位）"}</p>` : ""}
-      ${state.routePreview.map((route, index) => `<article class="card route-card" data-route-id="${escape(route.id)}" style="--route-color:${escape(route.color)}">
-        <div class="row"><span class="route-no">第${numerals[index]}条</span><span class="small"><i class="route-swatch"></i>地图上的${index ? "另一条" : "这条"}虚线</span></div>
-        <div class="row"><h3>${escape(route.name)}</h3>${action("按这条走", "adopt", route.id, "button primary")}</div>
-        <p class="small">${route.minutes} 分钟 · ${route.meters} 米 · ${route.points.length} 站</p>
-        ${stopList(route.points, route.color)}
-        <p>${escape(route.reason)}</p>
-      </article>`).join("")}`;
+      ${countLine}
+      ${allZero ? '<p class="notice">所选兴趣暂无匹配，以下是按时长与里程为你筛选的路线。</p>' : ""}
+      ${start ? `<p class="small">起点：${escape(start.name)}${changedOrigin ? "（换起点后街区段待估算）" : ""}${data.points.some(point => point.parking === start.id) ? "" : "（地图暂无此停车点位）"}</p>` : ""}
+      ${state.routePreview.map((route, index) => routeCard(route, index, changedOrigin)).join("")}
+      ${footer}`;
   }
 
   function renderItinerary() {
     const { route, index } = state.route;
-    return `<p class="small">${escape(route.name)} · ${route.minutes} 分钟 · ${route.meters} 米</p>
+    const changed = Boolean(route.start) && routeNativeParking.get(route.id) !== route.start.id;
+    const head = changed
+      ? `${escape(route.name)} · 街区游览段时长待估算 · 距离待估算`
+      : `${escape(route.name)} · ${route.minutes} 分钟 · ${route.meters} 米`;
+    const startLine = route.start
+      ? `<p class="small">所选车场：${escape(route.start.name)}${data.points.some(point => point.parking === route.start.id) ? "" : "（地图暂无此停车点位）"}</p>`
+      : "";
+    return `<div class="resume-bar">${resumeBarInner()}</div>
+      <p class="small">${head}</p>
+      ${startLine}
       <ol class="itinerary">${route.points.map((id, step) => {
         const point = points.get(id);
         const status = step < index ? "done" : step === index ? "now" : "";
@@ -660,8 +862,8 @@
           <span><strong>${escape(shortName(point))}</strong><span class="small"> · ${status === "done" ? "已到" : status === "now" ? "下一站" : "待去"}</span></span>
           ${action("›", "point", id, "icon-button", `aria-label="查看${escape(point.name)}"`)}</li>`;
       }).join("")}</ol>
-      ${action("继续走", "close", "", "button primary wide")}
-      ${action("结束行程", "end-route", "", "button wide")}`;
+      ${action("返回地图", "close", "", "button primary wide")}
+      ${action("重新排一条路线", "replan", "", "link")}`;
   }
 
   function adoptRoute(id) {
@@ -672,8 +874,11 @@
       window.CD_TOURISM.record("route_adopted", id, flowId);
     }
     state.route = { route, index: 0, flowId };
+    state.previewing = false;
+    state.routeNotice = "";
     recommendation = null;
     state.routePreview = [];
+    save();
     closeSheet();
     renderNavigation();
     moveMap(points.get(route.points[0]));
@@ -1009,7 +1214,10 @@
       <img class="feedback-preview" alt="所选图片预览" ${photo ? `src="${escape(photo)}"` : "hidden"}>
       <label class="field">联系方式（可选）<input name="contact" value="${escape(contact)}" aria-describedby="contact-privacy"></label>
       <p id="contact-privacy" class="small">对外匿名，联系方式仅授权处理人员可见。演示数据只在本机保存。</p>
-      <button class="button primary wide" type="submit">提交反馈</button>
+      <div class="feedback-submit">
+        <button class="button primary wide" type="submit" disabled aria-disabled="true">提交反馈</button>
+        <span class="small">仅演示，不会生成工单</span>
+      </div>
     </form>`;
   }
 
@@ -1020,32 +1228,6 @@
   function timeline(stage = 0) {
     return `<ol class="timeline">${ticketStages.map((label, index) =>
       `<li class="${index <= stage ? "done" : ""}" ${index === stage ? 'aria-current="step"' : ""}><i></i>${label}</li>`).join("")}</ol>`;
-  }
-
-  function renderFeedbackSuccess(id) {
-    const request = state.requests.find(item => item.id === id);
-    return `<div class="complete-seal" aria-hidden="true">已<br>受理</div>
-      <article class="card"><p class="kicker">工单编号</p><h3 class="ticket-no">${escape(id)}</h3>
-        <p class="small">${escape(request?.type || "")}</p>${timeline(request ? ticketStage(request) : 0)}</article>
-      ${action("查看我的诉求", "my-records", "my-requests", "button wide")}`;
-  }
-
-  function submitFeedback(form, fields) {
-    const description = fields.get("description").trim();
-    if (!description) {
-      form.elements.description.setCustomValidity("请填写描述。");
-      form.elements.description.reportValidity();
-      return;
-    }
-    const now = new Date();
-    const date = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map(pad).join("");
-    const prefix = `CD-${date}-`;
-    const sequence = 1 + state.requests.filter(request => request.id.startsWith(prefix)).length;
-    const id = prefix + String(sequence).padStart(4, "0");
-    state.requests.unshift({ id, type: fields.get("type"), description, contact: fields.get("contact").trim(), at: now.toISOString() });
-    clearFeedback();
-    save();
-    showSheet("feedback-success", id);
   }
 
   function clearFeedback() {
@@ -1082,8 +1264,9 @@
         }).join("") || '<p class="empty">暂无预约</p>'}
       </section>
       <section class="stack" id="my-requests"><h3 class="section-title">我的诉求</h3>
+        <p class="small">本机历史演示记录，非真实受理；进度由值班运营台演示决定。</p>
         ${state.requests.map(request => `<article class="card">
-          <h3>${escape(request.type)} · ${escape(request.id)}</h3>
+          <div class="row"><h3>${escape(request.type)} · ${escape(request.id)}</h3><span class="status-tag">演示</span></div>
           <p>${escape(request.description)}</p>${timeline(ticketStage(request))}
         </article>`).join("") || '<p class="empty">暂无诉求</p>'}
       </section>
@@ -1389,8 +1572,14 @@
     const last = index + 1 === route.points.length;
     if (last) {
       state.route = null;
-      if (flowId) window.CD_TOURISM.record("route_completed_self_reported", route.id, flowId);
-    } else state.route.index += 1;
+      state.routeNotice = "";
+      if (flowId && window.CD_TOURISM) window.CD_TOURISM.record("route_completed_self_reported", route.id, flowId);
+    } else {
+      state.route.index += 1;
+      // 提示用刚确认的旧站序号（index 是确认前站），界面另在导航里显示下一站。
+      state.routeNotice = `已到第 ${index + 1} 站 · ${route.name}`;
+    }
+    save();
     renderNavigation();
     visitPoint(point, {
       speak: Boolean(point.guide), complete: last ? route.name : "",
@@ -1425,6 +1614,8 @@
     state.route = null;
     state.routePreview = [];
     state.routeDraft = null;
+    state.routeNotice = "";
+    state.previewing = false;
     state.pendingListen = null;
     clearFeedback();
     stopGuide();
@@ -1463,6 +1654,7 @@
         break;
       }
       case "zoom": zoom(Number(id)); break;
+      case "switch-map": switchMap(); break;
       case "menu":
         if (id === "route") state.route ? showSheet("itinerary") : openRoute();
         else if (id === "services") service(state.serviceTab);
@@ -1505,7 +1697,7 @@
         const story = data.stories.find(item => item.id === id);
         const index = Number(button.dataset.step);
         state.story = { story, index };
-        state.route = null;
+        // 只临时切到故事线，不清除已保存行程；退出故事线后回到原路线。
         state.routePreview = [];
         closeSheet();
         renderNavigation();
@@ -1524,7 +1716,7 @@
       case "exit-story":
         state.story = null;
         renderNavigation();
-        focus(mapScroll);
+        focus(map3d.hidden ? mapScroll : map3d);
         break;
       case "interest":
         if (state.routeDraft.interests.has(id)) state.routeDraft.interests.delete(id);
@@ -1533,16 +1725,42 @@
         break;
       case "duration": state.routeDraft.minutes = Number(id); refreshSheet(button); break;
       case "transport": state.routeDraft.mode = id; refreshSheet(button); break;
-      case "route-preference": state.routeDraft.preference = id; refreshSheet(button); break;
       case "generate": generateRoutes(); break;
+      case "route-relax":
+        state.routeDraft.minutes = Number(id);
+        computeRoutePreview();
+        renderSheet();
+        focus(sheet);
+        break;
+      case "route-single-point": {
+        const single = keyPoints[0] || data.points[0];
+        showSheet("point", single.id);
+        break;
+      }
       case "adopt": adoptRoute(id); break;
       case "itinerary": showSheet("itinerary", "", button); break;
-      case "end-route":
+      case "replan": openRoute(); break;
+      case "resume": {
+        if (!state.route) break;
+        closeSheet();
+        const { route, index } = state.route;
+        moveMap(points.get(route.points[index]));
+        focus(mapScroll);
+        break;
+      }
+      case "end-route": {
+        if (!state.route) break;
+        if (!window.confirm("结束后将清除当前行程，确定？")) break;
         state.route = null;
+        state.routePreview = [];
+        state.routeNotice = "";
+        state.previewing = false;
+        save();
         closeSheet();
         renderNavigation();
         say("已结束行程。");
         break;
+      }
       case "arrived": arrive(); break;
       case "scan-point": visitPoint(points.get(id), { speak: Boolean(points.get(id).guide) }); break;
       case "service": service(id); break;
@@ -1579,9 +1797,6 @@
     } else if (field.hasAttribute("data-parking-arrive")) {
       state.parkingArriveTime = field.value;
       refreshSheet();
-    } else if (field.hasAttribute("data-route-arrive")) {
-      if (state.routeDraft) state.routeDraft.arriveAt = `${state.routeDraft.arriveAt.slice(0, 10)}T${field.value}:00+08:00`;
-      refreshSheet();
     } else if (field.name === "photo") {
       if (state.feedback.photo) URL.revokeObjectURL(state.feedback.photo);
       state.feedback.photo = field.files[0] ? URL.createObjectURL(field.files[0]) : null;
@@ -1605,9 +1820,8 @@
       save();
       showSheet("booking-success");
       window.CD_TOURISM?.record("booking_demo_submitted", guide.id);
-    } else {
-      submitFeedback(form, fields);
     }
+    // 静态版反馈为仅演示：即便按回车或程序派发 submit 事件，也不造号、不落工单、不盖「已受理」。
   });
 
   const dragArea = sheet.querySelector(".sheet-drag");
@@ -1667,7 +1881,7 @@
 
   // 值班运营台在另一个标签页改了工单或预约状态时，刷新「我的」
   addEventListener("storage", event => {
-    if (event.key === opsKey && state.sheet && ["mine", "feedback-success", "services", "point"].includes(state.sheet.kind)) renderSheet(false);
+    if (event.key === opsKey && state.sheet && ["mine", "services", "point"].includes(state.sheet.kind)) renderSheet(false);
   });
 
   const icons = {
@@ -1687,6 +1901,7 @@
   new ResizeObserver(sizeMap).observe(mapScroll);
   renderLanguage();
   renderProgress();
+  renderNavigation();
   updateTabbar();
   app.querySelector('[data-action="zoom"][data-id="-1"]').disabled = true;
   synth?.getVoices();

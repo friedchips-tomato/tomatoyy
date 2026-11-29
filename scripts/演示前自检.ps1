@@ -3,7 +3,7 @@
 .SYNOPSIS
   演示前自检（只读体检）。
 .DESCRIPTION
-  一条命令跑完 7 类体检：运行环境、三套自动化测试、两套静态自检、关键材料齐全性、
+  一条命令跑完 7 类体检：运行环境、三套自动化测试、三套静态自检、关键材料齐全性、
   截图计数、三服务健康检查（区分归属）、凭据齐备性（只报存在与否）。
 
   端口来源优先级（旧的 3400 / 8931 / 8932 只是兜底默认值，不是要求）：
@@ -408,14 +408,15 @@ foreach ($t in $testSuites) {
 }
 
 # =====================================================================
-# 3. 两套静态自检
+# 3. 三套静态自检
 # =====================================================================
 Emit ""
-Emit "【3】两套静态自检"
+Emit "【3】三套静态自检"
 
 $staticChecks = @(
     @{ Name = 'prototype-paper'; Script = (Join-Path $RepoRoot 'prototype-paper/check.mjs') },
-    @{ Name = 'prototype';       Script = (Join-Path $RepoRoot 'prototype/check.mjs') }
+    @{ Name = 'prototype';       Script = (Join-Path $RepoRoot 'prototype/check.mjs') },
+    @{ Name = 'prototype-paper-3d-full-coarse'; Script = (Join-Path $RepoRoot 'prototype-paper-3d-full-coarse/check.mjs') }
 )
 foreach ($c in $staticChecks) {
     if (-not (Test-Path -LiteralPath $c.Script -PathType Leaf)) {

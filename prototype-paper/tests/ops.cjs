@@ -8,7 +8,7 @@ const path = require('node:path');
 const { chromium } = require('playwright-core');
 const { resolveChromiumPath } = require('./browser.cjs');
 const root = path.resolve(__dirname, '..');
-const outDir = path.join(root, 'screenshots', 'ops');
+const outDir = path.join(process.env.GUIDE_QA_OUTPUT_DIR || path.join(root, 'screenshots'), 'ops');
 const executablePath = resolveChromiumPath();
 
 async function main(base) {

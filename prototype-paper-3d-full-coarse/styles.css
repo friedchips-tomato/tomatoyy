@@ -36,6 +36,13 @@ body {
 }
 .shell { height: 100%; display: flex; flex-direction: column; }
 
+/* 嵌入游客导览时，外层页面提供路线、服务和个人记录入口。 */
+[data-guide-embed] .paper-top,
+[data-guide-embed] .tabbar,
+[data-guide-embed] .paper-bottom::before { display: none; }
+[data-guide-embed] .paper-bottom { padding-block: 0; }
+[data-guide-embed] .map-toolbar { padding-block: 2px; }
+
 /* 顶部纸：标题、语言、七枚印格；撕纸边只在它下缘 */
 .paper-top {
   position: relative;

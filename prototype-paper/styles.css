@@ -83,11 +83,12 @@ h1 { font: 700 23px/1.2 var(--serif); letter-spacing: .12em; }
 }
 .languages button[aria-pressed="true"] { color: var(--red); font-weight: 600; }
 .languages button[aria-pressed="true"]::before { border-color: var(--red); transform: scale(1); }
-.seal-row { display: flex; align-items: center; gap: 10px; margin-top: 6px; }
+.seal-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 6px; }
 .seals { display: flex; gap: 6px; }
 .seals .seal.pop { animation: seal-pop .5s var(--ease) both; }
 @keyframes seal-pop { 0% { transform: scale(1.8) rotate(-12deg); opacity: 0; } 60% { transform: scale(.92) rotate(-4deg); opacity: 1; } }
 .seal-row > span { font-size: 11px; color: var(--muted); white-space: nowrap; }
+#map-switch { margin-inline-start: auto; min-height: 36px; padding: 4px 9px; font-size: 12px; white-space: nowrap; }
 
 /* 路线 / 故事线：仍在顶部纸上，撕纸边随之下移 */
 .navigation {
@@ -104,8 +105,35 @@ h1 { font: 700 23px/1.2 var(--serif); letter-spacing: .12em; }
 .story-step b { display: block; font-family: var(--serif); color: var(--red-ink); }
 .story-step .icon-button { color: var(--red); font-size: 22px; }
 
+/* 继续游览提示条：首页与行程页顶部，≤56px，不遮挡街景地图 */
+.resume-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 56px;
+  font-size: 13px;
+}
+.paper-top .resume-bar {
+  padding: 6px calc(16px + var(--safe-right)) 6px calc(16px + var(--safe-left));
+  border-top: 1px solid var(--red-soft);
+  background: var(--paper);
+}
+.sheet-body .resume-bar { margin-bottom: 10px; border-bottom: 1px dashed var(--line); }
+.resume-info { display: grid; gap: 2px; min-width: 0; flex: 1; }
+.resume-info strong {
+  font: 700 14px/1.4 var(--serif);
+  letter-spacing: .04em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.resume-bar .button { min-height: 36px; padding: 4px 12px; font-size: 13px; white-space: nowrap; }
+.route-notice { margin-top: 6px; font-size: 12px; color: var(--red-ink); line-height: 1.5; }
+
 /* 地图 */
 .map-area { position: relative; min-height: 0; flex: 1; background: #ddd6c6; }
+#map-3d { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
 .map-scroll { position: absolute; inset: 0; overflow: auto; overscroll-behavior: contain; scrollbar-width: none; overflow-anchor: none; }
 .map-scroll::-webkit-scrollbar { display: none; }
 .map-stage {
@@ -472,6 +500,22 @@ h1 { font: 700 23px/1.2 var(--serif); letter-spacing: .12em; }
 .route-stops li { display: flex; align-items: center; }
 .route-stops li + li::before { content: ""; width: 10px; height: 1px; margin: 0 4px; background: var(--route-color, var(--red)); }
 .route-swatch { display: inline-block; width: 18px; height: 3px; margin-right: 6px; vertical-align: middle; background: var(--route-color); }
+.route-name { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.route-name h3 { min-width: 0; }
+.status-tag {
+  display: inline-block;
+  padding: 2px 8px;
+  border: 1px solid var(--red-line);
+  border-radius: 2px;
+  color: var(--red-ink);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.chip.off { border-style: dashed; color: var(--muted); text-decoration: line-through; }
+.empty-state { display: grid; gap: 8px; padding: 20px 14px; text-align: center; }
+.empty-state h3 { font: 700 16px/1.4 var(--serif); letter-spacing: .04em; }
+.empty-state p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.6; }
+.empty-state .actions { justify-content: center; margin-top: 4px; }
 .itinerary { margin: 0; padding: 0; list-style: none; }
 .itinerary li { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; gap: 10px; align-items: center; min-height: 52px; border-bottom: 1px dashed var(--line); }
 .itinerary li .no { display: grid; place-items: center; width: 26px; height: 26px; border: 1px solid var(--red-line); border-radius: 50%; color: var(--red); font: 700 13px/1 var(--serif); }
@@ -550,6 +594,8 @@ h1 { font: 700 23px/1.2 var(--serif); letter-spacing: .12em; }
 .file-pick { display: flex; align-items: center; gap: 10px; min-height: 44px; padding-bottom: 6px; border-bottom: 1px dashed var(--red-line); cursor: pointer; }
 .file-pick:has(input:focus-visible) .button { outline: 2px solid var(--red); outline-offset: 2px; }
 .feedback-preview { max-width: 100%; max-height: 180px; object-fit: contain; justify-self: start; padding: 5px; background: #fffdf7; box-shadow: var(--shade); }
+.feedback-submit { display: flex; align-items: center; gap: 10px; }
+.feedback-submit .button { flex: 1; min-width: 0; }
 .ticket-no { font: 700 22px/1.3 var(--serif); letter-spacing: .04em; color: var(--red-ink); }
 
 /* 我的 · 卡册 */

@@ -1,17 +1,20 @@
-// NODE_PATH=/Volumes/1t扩展盘/Codex项目/SD-Chinese-style-furniture/node_modules node prototype-paper-3d-full-coarse/tests/verify-full-coarse.cjs
+// node prototype-paper-3d-full-coarse/tests/verify-full-coarse.cjs [URL] [--baseline-url=URL] [--record-video]
 const assert = require("node:assert/strict");
 const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
 const { chromium } = require("playwright-core");
+const { resolveChromiumPath } = require("../../prototype-paper/tests/browser.cjs");
 
 const fullUrl = process.argv[2] || "http://127.0.0.1:8943/prototype-paper-3d-full-coarse/";
-const base8942Url = "http://127.0.0.1:8942/prototype-paper-3d-sample-coarse/";
-const qaDir = path.join(__dirname, "../screenshots/qa-full");
-const cmpDir = path.join(__dirname, "../screenshots/compare");
+const base8942Url = process.argv.find(arg => arg.startsWith("--baseline-url="))?.slice("--baseline-url=".length);
+const recordVideo = process.argv.includes("--record-video");
+const output = process.env.GUIDE_QA_OUTPUT_DIR || path.join(__dirname, "../screenshots");
+const qaDir = path.join(output, "qa-full");
+const cmpDir = path.join(output, "compare");
 
 fs.mkdirSync(qaDir, { recursive: true });
-fs.mkdirSync(cmpDir, { recursive: true });
+if (base8942Url) fs.mkdirSync(cmpDir, { recursive: true });
 
 function attachErrors(page) {
   const errors = [];
@@ -397,6 +400,7 @@ async function recordMobileWalkthrough(browser, { vw, vh, outMp4 }) {
 
 async function main() {
   const browser = await chromium.launch({
+    executablePath: resolveChromiumPath(),
     headless: true,
     args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"]
   });
@@ -409,10 +413,6 @@ async function main() {
     const fullDesk = await captureScenePack(browser, { label: "full-desk", url: fullUrl, vw: 1280, vh: 860, dpr: 2, isTouch: false, landmarks: dispersed5, testRoute: true });
     const fullReduced = await captureScenePack(browser, { label: "full-393-reduced", url: fullUrl, vw: 393, vh: 852, dpr: 3, isTouch: true, reducedMotion: true, landmarks: ["CD-S01", "CD-A02"], testRoute: false });
 
-    // Baseline 8942 (old 4-shop-only coarse) at identical cameras for before/after comparisons
-    const base393 = await captureScenePack(browser, { label: "base8942-393", url: base8942Url, vw: 393, vh: 852, dpr: 3, isTouch: true, landmarks: dispersed5, testRoute: false });
-    const baseDesk = await captureScenePack(browser, { label: "base8942-desk", url: base8942Url, vw: 1280, vh: 860, dpr: 2, isTouch: false, landmarks: ["CD-S01"], testRoute: false });
-
     // Assert zero runtime/console/network errors
     for (const [name, pack] of [["full393", full393], ["full375", full375], ["fullDesk", fullDesk], ["fullReduced", fullReduced]]) {
       assert.equal(pack.errors.length, 0, `${name} had errors: ${pack.errors.join("; ")}`);
@@ -424,7 +424,49 @@ async function main() {
       assert.equal(pack.metrics.landmarks["CD-S01"].returnState.viewMode, "flat", `${name} return-flat failed`);
     }
 
-    // Compose same-camera Before (8942) vs After (8943) comparison boards
+    if (base8942Url) await compareWithBaseline(browser, dispersed5, full393, fullDesk);
+    const videos = {};
+    if (recordVideo) {
+      for (const [vw, vh] of [[393, 852], [375, 812]]) {
+        videos[vw] = await recordMobileWalkthrough(browser, {
+          vw, vh, outMp4: path.join(qaDir, `mobile-${vw}-full-coarse-walkthrough.mp4`)
+        });
+      }
+    }
+    const summary = {
+      generatedAt: new Date().toISOString(),
+      previewUrl: fullUrl,
+      baselineUrl: base8942Url ?? null,
+      videos,
+      results: {
+        full393: { errors: full393.errors, metrics: full393.metrics },
+        full375: { errors: full375.errors, metrics: full375.metrics },
+        fullDesk: { errors: fullDesk.errors, metrics: fullDesk.metrics },
+        fullReduced: { errors: fullReduced.errors, metrics: fullReduced.metrics }
+      }
+    };
+    fs.writeFileSync(path.join(qaDir, "metrics-full-coarse.json"), JSON.stringify(summary, null, 2));
+    console.log("VERIFICATION_OK", JSON.stringify({
+      errors393: full393.errors.length,
+      errors375: full375.errors.length,
+      errorsDesk: fullDesk.errors.length,
+      errorsReduced: fullReduced.errors.length,
+      flat393LabelOverlap: full393.metrics.flat100.maxPairLabelOverlap,
+      flat375LabelOverlap: full375.metrics.flat100.maxPairLabelOverlap,
+      didong393ShopsVisible: full393.metrics.landmarks["CD-S01"].m100.allShopsInVisible,
+      didong375ShopsVisible: full375.metrics.landmarks["CD-S01"].m100.allShopsInVisible,
+      route375ShopsVisible: full375.metrics.routeDidong100.allShopsInVisible,
+      route375Return: full375.metrics.routeReturnState
+    }, null, 2));
+  } finally {
+    await browser.close();
+  }
+}
+
+async function compareWithBaseline(browser, dispersed5, full393, fullDesk) {
+    const base393 = await captureScenePack(browser, { label: "base8942-393", url: base8942Url, vw: 393, vh: 852, dpr: 3, isTouch: true, landmarks: dispersed5, testRoute: false });
+    const baseDesk = await captureScenePack(browser, { label: "base8942-desk", url: base8942Url, vw: 1280, vh: 860, dpr: 2, isTouch: false, landmarks: ["CD-S01"], testRoute: false });
+
     await composeCompareBoard(browser, {
       title: "393px 全景俯视同镜头前后对照（左：8942 旧四铺割裂 / 右：8943 整街景统一粗档 V=0.48）",
       panels: [
@@ -487,44 +529,6 @@ async function main() {
       outPath: path.join(cmpDir, "compare-landmarks-4dispersed-393.png")
     });
 
-    // Continuous mobile recordings (393px & 375px)
-    const mp4_393 = await recordMobileWalkthrough(browser, {
-      vw: 393, vh: 852,
-      outMp4: path.join(qaDir, "mobile-393-full-coarse-walkthrough.mp4")
-    });
-    const mp4_375 = await recordMobileWalkthrough(browser, {
-      vw: 375, vh: 812,
-      outMp4: path.join(qaDir, "mobile-375-full-coarse-walkthrough.mp4")
-    });
-
-    const summary = {
-      generatedAt: new Date().toISOString(),
-      previewUrl: fullUrl,
-      baselineUrl: base8942Url,
-      videos: { mp4_393, mp4_375 },
-      results: {
-        full393: { errors: full393.errors, metrics: full393.metrics },
-        full375: { errors: full375.errors, metrics: full375.metrics },
-        fullDesk: { errors: fullDesk.errors, metrics: fullDesk.metrics },
-        fullReduced: { errors: fullReduced.errors, metrics: fullReduced.metrics }
-      }
-    };
-    fs.writeFileSync(path.join(qaDir, "metrics-full-coarse.json"), JSON.stringify(summary, null, 2));
-    console.log("VERIFICATION_OK", JSON.stringify({
-      errors393: full393.errors.length,
-      errors375: full375.errors.length,
-      errorsDesk: fullDesk.errors.length,
-      errorsReduced: fullReduced.errors.length,
-      flat393LabelOverlap: full393.metrics.flat100.maxPairLabelOverlap,
-      flat375LabelOverlap: full375.metrics.flat100.maxPairLabelOverlap,
-      didong393ShopsVisible: full393.metrics.landmarks["CD-S01"].m100.allShopsInVisible,
-      didong375ShopsVisible: full375.metrics.landmarks["CD-S01"].m100.allShopsInVisible,
-      route375ShopsVisible: full375.metrics.routeDidong100.allShopsInVisible,
-      route375Return: full375.metrics.routeReturnState
-    }, null, 2));
-  } finally {
-    await browser.close();
-  }
 }
 
 main().catch(err => {

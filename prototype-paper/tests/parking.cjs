@@ -11,7 +11,7 @@ const path = require('node:path');
 const { chromium } = require('playwright-core');
 const { resolveChromiumPath } = require('./browser.cjs');
 const root = path.resolve(__dirname, '..');
-const outDir = path.join(root, 'screenshots', 'parking');
+const outDir = path.join(process.env.GUIDE_QA_OUTPUT_DIR || path.join(root, 'screenshots'), 'parking');
 const executablePath = resolveChromiumPath();
 
 // ── 防回归：同一业务对象不得被两个同名 CTA 重复指向 ────────────────────

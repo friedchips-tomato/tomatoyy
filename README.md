@@ -2,7 +2,7 @@
 
 江门长堤风貌街「乐游蓬江 AI 智慧导览小程序」的项目仓库。仓库里有三块可以各自独立跑起来的东西：
 
-1. **导览原型** —— 两版可交互 H5 原型（像素风基线 + 侨批纸质风主版本）与配套的值班运营台。
+1. **导览原型** —— 像素风基线、支持平面和 3D 地图切换的侨批纸质风主版本，以及配套的值班运营台。
 2. **接诉即办平台** —— 微信小程序前端 + Node / 内置 SQLite 后端 + 把导览端接进接诉即办的本地接入层（guide-bridge）。
 3. **停车预测** —— Python 离线管线（合成数据 → 特征 → 基线 → 训练 → 回测 → 产物）与零依赖 Node 运行时。
 
@@ -14,6 +14,7 @@
 .
 ├── prototype/              ① 第一版像素风导览原型（基线，原样保留）
 ├── prototype-paper/        ① 侨批纸质风导览原型：游客端 + 值班运营台（当前主版本）
+├── prototype-paper-3d-full-coarse/  ① 整街 3D 渲染、点位与独立静态演示
 ├── design/qiaopi-mock/    ① 纸质风设计样张与点位卡配图对比
 ├── changdi-intake/         ② 接诉即办平台
 │   ├── server/               Node + 内置 SQLite 后端
@@ -33,6 +34,7 @@
 | 目录 | 说明 |
 | --- | --- |
 | `prototype-paper/` | 侨批纸质风：游客端全部页面 + 值班运营台，当前主版本 |
+| `prototype-paper-3d-full-coarse/` | 3D 地图资源与独立静态演示 |
 | `prototype/` | 第一版像素风基线，保留原样 |
 | `design/qiaopi-mock/` | 纸质风设计样张与配图对比 |
 
@@ -56,6 +58,9 @@ python -m http.server 8931 --bind 127.0.0.1
 | 值班运营台 | <http://127.0.0.1:8931/prototype-paper/ops.html> |
 | 点位卡配图对比 | <http://127.0.0.1:8931/prototype-paper/pic-compare.html> |
 | 游客端（像素版） | <http://127.0.0.1:8931/prototype/> |
+| 3D 地图独立演示 | <http://127.0.0.1:8931/prototype-paper-3d-full-coarse/> |
+
+在纸质版首页点「3D 地图」，再点「返回平面地图」可切回。路线、当前站和反馈入口留在同一游客页面。静态站的反馈仅供演示；本地真回执请从接入层首页进入导览。见[接入层启动说明](changdi-intake/guide-bridge/README.md)。
 
 纸质版支持在网址后加 `?pic=mount`（默认）、`?pic=crop` 或 `?pic=stamp`，切换点位卡的三种配图做法。
 
@@ -69,7 +74,7 @@ python -m http.server 8931 --bind 127.0.0.1
 | 值班运营台 | `prototype-paper/ops.html` + `ops.css` + `ops.js` |
 | 游客端（像素版） | `prototype/index.html` + `styles.css` + `app.js` |
 | 示意数据 | `prototype-paper/data/points.js`（自 `prototype/data/points.js` 原样复制） |
-| 静态自检 | `prototype-paper/check.mjs`、`prototype/check.mjs` |
+| 静态自检 | `prototype-paper/check.mjs`、`prototype/check.mjs`、`prototype-paper-3d-full-coarse/check.mjs` |
 | 浏览器走查 | `prototype-paper/tests/pages.cjs`、`ops.cjs`、`parking.cjs`、`intake.cjs` |
 | 验收截图 | `prototype-paper/screenshots/`（`h5/` 游客端、`ops/` 运营台、`parking/` 停车、`intake/` 接诉即办，以及汇总图 `board-h5.png`、`board-ops.png`）；像素版在 `prototype/screenshots/` |
 
@@ -86,7 +91,7 @@ python -m http.server 8931 --bind 127.0.0.1
 值班运营台：
 
 - 总览、诉求工单（分派、处理、办结、评价）、讲解预约、车场状态、点位内容
-- 读取同一浏览器里游客端提交的诉求和预约，处理结果同步回游客端「我的」
+- 读取同一浏览器里的预约和历史诉求演示记录。接入版的实际诉求进入接诉即办平台。
 
 ### 验证
 
@@ -95,6 +100,7 @@ python -m http.server 8931 --bind 127.0.0.1
 ```sh
 node prototype-paper/check.mjs
 node prototype/check.mjs
+node prototype-paper-3d-full-coarse/check.mjs
 ```
 
 浏览器走查需要 `playwright-core` 与本机 Edge，命令见 [DEPENDENCIES.md](DEPENDENCIES.md)：

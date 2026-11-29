@@ -9,7 +9,7 @@ const path = require('node:path');
 const { chromium } = require('playwright-core');
 const { resolveChromiumPath } = require('./browser.cjs');
 const root = path.resolve(__dirname, '..');
-const outDir = path.join(root, 'screenshots', 'h5');
+const outDir = path.join(process.env.GUIDE_QA_OUTPUT_DIR || path.join(root, 'screenshots'), 'h5');
 const executablePath = resolveChromiumPath();
 
 async function main(url) {
@@ -21,6 +21,7 @@ async function main(url) {
   const errors = [];
   page.on('console', msg => { if (msg.type() === 'error') errors.push(msg.text()); });
   page.on('pageerror', error => errors.push(error.message));
+  page.on('dialog', dialog => dialog.accept());
   const action = (name, id) => page.locator('[data-action="' + name + '"]' + (id ? '[data-id="' + id + '"]' : ''));
   const tap = (name, id) => action(name, id).first().tap();
   const close = () => page.locator('.sheet-header .close-button').tap();
@@ -93,6 +94,34 @@ async function main(url) {
     await shot('07-story', '故事线');
     await tap('exit-story');
 
+    // 路线表单：文案与档位（45 分钟纳入），保留自驾，移除不参与计算的字段
+    await tap('menu', 'route');
+    assert((await page.locator('#sheet-body').innerText()).includes('最多游览多久'));
+    assert.equal(await page.locator('[data-route-arrive]').count(), 0);
+    assert.equal(await page.locator('[data-action="route-preference"]').count(), 0);
+    // 步行 + 最多 30 分钟：无合法示范路线 → 空态（无路线卡，两个出口）
+    await tap('duration', '30');
+    await tap('generate');
+    await page.locator('.skeleton').first().waitFor();
+    await page.locator('.empty-state').waitFor();
+    assert.equal(await page.locator('.route-card').count(), 0);
+    assert((await page.locator('#sheet-body').innerText()).includes('当前没有符合条件的示范路线'));
+    await shot('08-route-empty', '路线空态 · 步行最多 30 分钟');
+    // 空态出口 1：只看一个点位 → 进入点位浏览路径
+    await tap('route-single-point');
+    assert.equal(await page.locator('#sheet').getAttribute('data-kind'), 'point');
+    await close();
+    // 空态出口 2：放宽到下一可用档（45 分钟，不写死 60）→ 直接给出 R1
+    await tap('menu', 'route');
+    await tap('duration', '30');
+    await tap('generate');
+    await page.locator('.empty-state').waitFor();
+    await tap('route-relax');
+    await page.locator('.route-card').first().waitFor();
+    assert.equal(await page.locator('.route-card').count(), 1);
+    assert.equal(await page.locator('.route-card').first().getAttribute('data-route-id'), 'R1');
+    await close();
+    // 兴趣排序 + 时长相等（60 分钟含 R2）
     await tap('menu', 'route');
     await tap('interest', '骑楼建筑');
     await tap('interest', '侨乡历史');
@@ -101,10 +130,11 @@ async function main(url) {
     await tap('generate');
     await page.locator('.skeleton').first().waitFor();
     await page.locator('.route-card').first().waitFor();
-    assert.equal(await page.locator('.route-card').count(), 3);
-    assert.equal(await page.locator('#map-lines polyline').count(), 3);
-    await shot('09-route-results', '三条候选路线');
-    const routeId = await action('adopt').first().getAttribute('data-id');
+    assert.equal(await page.locator('.route-card').count(), 2);
+    const routeIds = await page.evaluate(() => [...document.querySelectorAll('.route-card')].map(el => el.getAttribute('data-route-id')));
+    assert.deepEqual(routeIds, ['R1', 'R2']);
+    await shot('09-route-results', '两条候选路线');
+    const routeId = 'R1';
     const route = data.routes.find(r => r.id === routeId);
     await tap('adopt', routeId);
     assert.equal(await page.locator('#map-lines polyline').count(), 1);
@@ -173,12 +203,20 @@ async function main(url) {
     await page.locator('[name=description]').fill('水埠头石阶第三级松动，请留意');
     await page.locator('[name=photo]').setInputFiles(path.join(root, point.card));
     await page.locator('.feedback-preview').waitFor();
-    await shot('20-feedback', '服务 · 反馈');
-    await page.getByText('提交反馈', { exact: true }).tap();
-    const ticket = await page.locator('.ticket-no').textContent();
-    assert.match(ticket, /^CD-\d{8}-\d{4}$/);
-    assert.equal(await page.locator('.timeline li').count(), 4);
-    await shot('21-feedback-success', '反馈已受理');
+    // 静态版反馈仅演示：按钮禁用 + 固定小字，图片预览仍可用
+    const submitButton = page.getByText('提交反馈', { exact: true });
+    assert.equal(await submitButton.isDisabled(), true);
+    assert((await page.locator('#sheet-body').innerText()).includes('仅演示，不会生成工单'));
+    const requestsBefore = ((await saved())?.requests || []).length;
+    await shot('20-feedback', '服务 · 反馈（仅演示）');
+    // 按回车不产生演示工单
+    await page.locator('[name=contact]').fill('synthetic-contact');
+    await page.locator('[name=contact]').press('Enter');
+    // 程序派发 submit 事件也不产生演示工单
+    await page.evaluate(() => {
+      document.querySelector('[data-form="feedback"]').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    assert.equal(((await saved())?.requests || []).length, requestsBefore);
     await close();
 
     await page.reload();
@@ -188,7 +226,8 @@ async function main(url) {
     const obtained = keys.filter(p => lit.includes(p.id));
     await page.waitForFunction(n => document.querySelectorAll('.album img').length === n, obtained.length);
     assert((await page.locator('#my-bookings').innerText()).includes(guide.name));
-    assert((await page.locator('#my-requests').innerText()).includes(ticket));
+    assert((await page.locator('#my-requests').innerText()).includes('本机历史演示记录'));
+    assert.equal(((await saved())?.requests || []).length, 0);
     await shot('22-mine', '个人页 · 卡册');
     await page.locator('#my-bookings').scrollIntoViewIfNeeded();
     await page.evaluate(() => document.getElementById('my-bookings').scrollIntoView({ block: 'start' }));

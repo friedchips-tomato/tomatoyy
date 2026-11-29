@@ -2,6 +2,10 @@
   "use strict";
 
   const data = window.CD_DATA;
+  const embedded = window.parent !== window && new URLSearchParams(location.search).get("embed") === "guide";
+  const guideOrigin = location.protocol === "file:" ? "null" : location.origin;
+  const guideTargetOrigin = guideOrigin === "null" ? "*" : guideOrigin;
+  if (embedded) document.documentElement.dataset.guideEmbed = "true";
   const byId = id => document.getElementById(id);
   const app = byId("app");
   const shell = byId("shell");
@@ -41,7 +45,6 @@
   };
   // 每个可收集点位在顶栏印格里的一个字
   const sealChars = { "CD-V01": "启", "CD-A02": "关", "CD-A01": "博", "CD-A03": "埠", "CD-S01": "楼", "CD-S02": "市", "CD-S03": "墟" };
-  const ticketStages = ["已受理", "已分派", "处理中", "待评价"];
   const numerals = ["一", "二", "三", "四", "五", "六"];
   const synth = window.speechSynthesis;
   const motion = matchMedia("(prefers-reduced-motion: reduce)");
@@ -64,11 +67,10 @@
 
   const saved = readJSON(storageKey);
   const state = {
-    lang: Object.hasOwn(langInfo, saved.lang) ? saved.lang : "zh",
-    lit: new Set(Array.isArray(saved.lit) ? saved.lit.filter(id => points.has(id)) : []),
-    bookings: Array.isArray(saved.bookings) ? saved.bookings : [],
-    requests: Array.isArray(saved.requests) ? saved.requests : [],
-    journal: Array.isArray(saved.journal) ? saved.journal.filter(entry => points.has(entry.id)) : [],
+    lang: !embedded && Object.hasOwn(langInfo, saved.lang) ? saved.lang : "zh",
+    lit: new Set(!embedded && Array.isArray(saved.lit) ? saved.lit.filter(id => points.has(id)) : []),
+    bookings: !embedded && Array.isArray(saved.bookings) ? saved.bookings : [],
+    journal: !embedded && Array.isArray(saved.journal) ? saved.journal.filter(entry => points.has(entry.id)) : [],
     reducedMotion: Boolean(saved.reducedMotion),
     zoom: 0,
     mapRatio: 2 / 3,
@@ -88,7 +90,6 @@
     flashTimer: 0,
     serviceTab: "guides",
     guideLang: "",
-    feedback: { type: "", description: "", contact: "", photo: null },
     pendingListen: null
   };
 
@@ -105,12 +106,12 @@
   }
 
   function save() {
+    if (embedded) return;
     try {
       localStorage.setItem(storageKey, JSON.stringify({
         lang: state.lang,
         lit: [...state.lit],
         bookings: state.bookings,
-        requests: state.requests,
         journal: state.journal,
         reducedMotion: state.reducedMotion
       }));
@@ -494,15 +495,22 @@
     if (scene3d?.available) scene3d.setZoomIndex(next);
   }
 
-  function renderNavigation() {
+  function renderMapRoutes(routes) {
     byId("map-points").querySelectorAll(".map-note").forEach(note => note.remove());
     routeNotes = [];
-    const sceneRoutes = [];
+    const sceneRoutes = routes.map(({ points: ids, color, active }) => {
+      if (active) ids.forEach((id, step) => addNote(id, step + 1));
+      return { uvPoints: routeVertices(ids), color, active, animate: true };
+    });
+    if (scene3d?.available) scene3d.setRoutes(sceneRoutes);
+  }
+
+  function renderNavigation() {
+    let routes;
     if (state.story) {
       const { story, index } = state.story;
       const ids = story.nodes.map(node => node.point);
-      sceneRoutes.push({ uvPoints: routeVertices(ids), color: "#b23a2a", active: true, animate: true });
-      ids.forEach((id, step) => addNote(id, step + 1));
+      routes = [{ points: ids, color: "#b23a2a", active: true }];
       const { point, text } = story.nodes[index];
       navigation.innerHTML = `
         <div class="nav-row"><div><span class="kicker">故事线</span><strong>${escape(story.title)}</strong></div>${action("退出", "exit-story", "", "button")}</div>
@@ -513,21 +521,36 @@
         </div>`;
     } else if (state.route) {
       const { route, index } = state.route;
-      sceneRoutes.push({ uvPoints: routeVertices(route.points), color: route.color, active: true, animate: true });
-      route.points.forEach((id, step) => addNote(id, step + 1));
+      routes = [{ points: route.points, color: route.color, active: true }];
       const point = points.get(route.points[index]);
       navigation.innerHTML = `<div class="nav-row">
         <div><span class="kicker">沿街行程 · 第 ${index + 1}/${route.points.length} 站</span><strong>下一站：${escape(shortName(point))}</strong></div>
         <div class="actions">${action("行程单", "itinerary", "", "button")}${action("到了", "arrived", "", "button primary", state.visitTimer ? "disabled" : "")}</div>
       </div>${route.start ? `<p class="small">路线起点：${escape(route.start.name)}</p>` : ""}`;
     } else {
-      state.routePreview.forEach(route => {
-        sceneRoutes.push({ uvPoints: routeVertices(route.points), color: route.color, active: false, animate: true });
-      });
+      routes = state.routePreview.map(route => ({ points: route.points, color: route.color, active: false }));
       navigation.replaceChildren();
     }
-    if (scene3d?.available) scene3d.setRoutes(sceneRoutes);
+    renderMapRoutes(routes);
     navigation.hidden = !state.story && !state.route;
+  }
+
+  if (embedded) {
+    addEventListener("message", event => {
+      if (event.source !== window.parent || event.origin !== guideOrigin) return;
+      const { type, id, smooth, routes, lit } = event.data || {};
+      if (type === "cd-guide-center" && points.has(id)) {
+        moveMap(points.get(id), Boolean(smooth));
+        return;
+      }
+      if (type !== "cd-guide-map") return;
+      if (!Array.isArray(routes) || !Array.isArray(lit)) return;
+      state.lit = new Set(lit.filter(id => points.has(id)));
+      renderProgress();
+      renderMapRoutes(routes.filter(route => Array.isArray(route?.points))
+        .map(route => ({ ...route, points: route.points.filter(id => points.has(id)) }))
+        .filter(route => route.points.length));
+    });
   }
 
   function addNote(id, number) {
@@ -568,7 +591,7 @@
   const sheetTitles = {
     route: ["沿街行程单", "按兴趣排一条路"], "route-results": ["三条候选路线", "推荐"], itinerary: ["行程单", "沿街行程"],
     scan: ["扫码到站", "演示"], services: ["服务", "游客服务"], booking: ["预约讲解员", "服务 · 讲解"],
-    "booking-success": ["预约已提交", "服务 · 讲解"], "feedback-success": ["反馈已受理", "服务 · 反馈"],
+    "booking-success": ["预约已提交", "服务 · 讲解"],
     mine: ["我的", "本机记录"], journal: ["游记回听", "我的"], complete: ["路线完成", "沿街行程"]
   };
 
@@ -643,7 +666,7 @@
     const kind = state.sheet?.kind;
     const tab = {
       route: "route", "route-results": "route", itinerary: "route", complete: "route", scan: "scan", services: "services",
-      booking: "services", "booking-success": "services", "feedback-success": "services", mine: "mine", journal: "mine"
+      booking: "services", "booking-success": "services", mine: "mine", journal: "mine"
     }[kind];
     app.querySelectorAll('[data-action="menu"]').forEach(button => {
       button.setAttribute("aria-expanded", button.dataset.id === tab);
@@ -692,7 +715,6 @@
       case "services": return renderServices();
       case "booking": return renderBooking(id);
       case "booking-success": return renderBookingSuccess();
-      case "feedback-success": return renderFeedbackSuccess(id);
       case "mine": return renderMine();
       case "journal": return renderJournal();
       case "complete": return `<div class="complete-seal" aria-hidden="true">走完<br>长堤</div>
@@ -704,6 +726,11 @@
   }
 
   function renderPoint(point) {
+    if (embedded) {
+      return `<div class="point-summary">${point.parking ? "" : art(point)}
+        <p>${escape(point.oneLine)}</p>
+      </div>${action("打开导览卡", "guide-point", point.id, "button primary wide")}`;
+    }
     if (point.parking) {
       return `${parkingCard(parking.get(point.parking))}
         <div class="actions">${action("看详情 ›", "detail", point.id, "link")}</div>`;
@@ -977,59 +1004,7 @@
   }
 
   function renderFeedback() {
-    const { type, description, contact, photo } = state.feedback;
-    return `<form class="stack" data-form="feedback">
-      <label class="field">类型<select name="type" required>
-        <option value="">请选择</option>
-        ${data.feedbackTypes.map(value => `<option ${value === type ? "selected" : ""}>${escape(value)}</option>`).join("")}
-      </select></label>
-      <label class="field">描述<textarea name="description" required placeholder="在哪里、看到了什么">${escape(description)}</textarea></label>
-      <label class="field">图片（可选）<span class="file-pick"><input class="sr-only" name="photo" type="file" accept="image/*"><span class="button" aria-hidden="true">选择图片</span><span class="small" data-file-name>${photo ? "已选 1 张" : "未选择"}</span></span></label>
-      <img class="feedback-preview" alt="所选图片预览" ${photo ? `src="${escape(photo)}"` : "hidden"}>
-      <label class="field">联系方式（可选）<input name="contact" value="${escape(contact)}" aria-describedby="contact-privacy"></label>
-      <p id="contact-privacy" class="small">对外匿名，联系方式仅授权处理人员可见。演示数据只在本机保存。</p>
-      <button class="button primary wide" type="submit">提交反馈</button>
-    </form>`;
-  }
-
-  function ticketStage(request) {
-    return clamp(readJSON(opsKey).tickets?.[request.id]?.stage ?? 0, 0, ticketStages.length - 1);
-  }
-
-  function timeline(stage = 0) {
-    return `<ol class="timeline">${ticketStages.map((label, index) =>
-      `<li class="${index <= stage ? "done" : ""}" ${index === stage ? 'aria-current="step"' : ""}><i></i>${label}</li>`).join("")}</ol>`;
-  }
-
-  function renderFeedbackSuccess(id) {
-    const request = state.requests.find(item => item.id === id);
-    return `<div class="complete-seal" aria-hidden="true">已<br>受理</div>
-      <article class="card"><p class="kicker">工单编号</p><h3 class="ticket-no">${escape(id)}</h3>
-        <p class="small">${escape(request?.type || "")}</p>${timeline(request ? ticketStage(request) : 0)}</article>
-      ${action("查看我的诉求", "my-records", "my-requests", "button wide")}`;
-  }
-
-  function submitFeedback(form, fields) {
-    const description = fields.get("description").trim();
-    if (!description) {
-      form.elements.description.setCustomValidity("请填写描述。");
-      form.elements.description.reportValidity();
-      return;
-    }
-    const now = new Date();
-    const date = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map(pad).join("");
-    const prefix = `CD-${date}-`;
-    const sequence = 1 + state.requests.filter(request => request.id.startsWith(prefix)).length;
-    const id = prefix + String(sequence).padStart(4, "0");
-    state.requests.unshift({ id, type: fields.get("type"), description, contact: fields.get("contact").trim(), at: now.toISOString() });
-    clearFeedback();
-    save();
-    showSheet("feedback-success", id);
-  }
-
-  function clearFeedback() {
-    if (state.feedback.photo) URL.revokeObjectURL(state.feedback.photo);
-    state.feedback = { type: "", description: "", contact: "", photo: null };
+    return '<p class="notice">独立 3D 页面仅作演示。请在已接入接诉服务的游客导览中提交反馈并查看回执。</p>';
   }
 
   function renderMine() {
@@ -1063,12 +1038,6 @@
           <p class="small">编号 ${escape(booking.id || "—")}${status === "待确认" ? " · 待讲解员确认" : ""}</p>
         </article>`;
         }).join("") || '<p class="empty">暂无预约</p>'}
-      </section>
-      <section class="stack" id="my-requests"><h3 class="section-title">我的诉求</h3>
-        ${state.requests.map(request => `<article class="card">
-          <h3>${escape(request.type)} · ${escape(request.id)}</h3>
-          <p>${escape(request.description)}</p>${timeline(ticketStage(request))}
-        </article>`).join("") || '<p class="empty">暂无诉求</p>'}
       </section>
       <section class="stack"><h3 class="section-title">关于本演示</h3>
         <p class="small">${escape(data.meta.disclaimer)}</p>
@@ -1378,7 +1347,6 @@
     state.visitTimer = 0;
     state.lit.clear();
     state.bookings = [];
-    state.requests = [];
     state.journal = [];
     state.lang = "zh";
     state.reducedMotion = false;
@@ -1389,7 +1357,6 @@
     state.routePreview = [];
     state.routeDraft = null;
     state.pendingListen = null;
-    clearFeedback();
     stopGuide();
     spotElements.forEach(({ button }) => {
       button.classList.remove("flashing");
@@ -1416,6 +1383,12 @@
     if (!button || button.disabled) return;
     const { action: name, id } = button.dataset;
     switch (name) {
+      case "guide-point":
+        if (embedded && points.has(id)) {
+          closeSheet(false, { returnView: true });
+          window.parent.postMessage({ type: "cd-guide-point", id }, guideTargetOrigin);
+        }
+        break;
       case "language": {
         if (state.lang === id) break;
         state.lang = id;
@@ -1533,27 +1506,12 @@
     }
   });
 
-  sheetBody.addEventListener("input", event => {
-    const field = event.target;
-    if (field.form?.dataset.form !== "feedback" || field.name === "photo") return;
-    state.feedback[field.name] = field.value;
-    if (field.name === "description") field.setCustomValidity("");
-  });
-
   sheetBody.addEventListener("change", event => {
     const field = event.target;
     if (field.hasAttribute("data-guide-filter")) {
       state.guideLang = field.value;
       refreshSheet();
       focus(sheetBody.querySelector("[data-guide-filter]"));
-    } else if (field.name === "photo") {
-      if (state.feedback.photo) URL.revokeObjectURL(state.feedback.photo);
-      state.feedback.photo = field.files[0] ? URL.createObjectURL(field.files[0]) : null;
-      sheetBody.querySelector("[data-file-name]").textContent = field.files[0]?.name || "未选择";
-      const image = sheetBody.querySelector(".feedback-preview");
-      image.hidden = !state.feedback.photo;
-      if (state.feedback.photo) image.src = state.feedback.photo;
-      else image.removeAttribute("src");
     }
   });
 
@@ -1568,8 +1526,6 @@
       state.bookings.unshift({ id, guide: guide.id, name: guide.name, slot: fields.get("slot"), people: Number(fields.get("people")), at: now.toISOString() });
       save();
       showSheet("booking-success");
-    } else {
-      submitFeedback(form, fields);
     }
   });
 
@@ -1630,7 +1586,7 @@
 
   // 值班运营台在另一个标签页改了工单或预约状态时，刷新「我的」
   addEventListener("storage", event => {
-    if (event.key === opsKey && state.sheet && ["mine", "feedback-success", "services", "point"].includes(state.sheet.kind)) renderSheet(false);
+    if (!embedded && event.key === opsKey && state.sheet && ["mine", "services", "point"].includes(state.sheet.kind)) renderSheet(false);
   });
 
   const icons = {
@@ -1656,4 +1612,5 @@
   updateTabbar();
   app.querySelector('[data-action="zoom"][data-id="-1"]').disabled = true;
   synth?.getVoices();
+  if (embedded) window.parent.postMessage({ type: "cd-guide-ready" }, guideTargetOrigin);
 })();

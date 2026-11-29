@@ -63,8 +63,7 @@
     `<button type="button" class="${classes}" data-action="${name}" data-id="${escape(id)}" ${attributes}>${escape(label)}</button>`;
 
   function tickets() {
-    const guest = readJSON(guestKey).requests || [];
-    return [...guest.map(request => ({ ...request, place: "游客未注明", at: request.at || new Date().toISOString() })), ...seedTickets]
+    return seedTickets
       .map(ticket => {
         const saved = ops.tickets[ticket.id] || {};
         return { ...ticket, stage: saved.stage ?? ticket.stage ?? 0, dept: saved.dept ?? ticket.dept ?? "" };
@@ -162,7 +161,7 @@
           <section class="stack"><h3 class="section-title">车场</h3>
             <div class="list">${lots().map(lot => lotCard(lot, true)).join("")}</div>
             <h3 class="section-title">本机游客端</h3>
-            <article class="card quiet"><p class="small">已点亮 ${(guest.lit || []).length} / ${data.points.filter(point => point.key).length} · 游记 ${(guest.journal || []).length} 条 · 诉求 ${(guest.requests || []).length} 件 · 预约 ${(guest.bookings || []).length} 单</p></article>
+            <article class="card quiet"><p class="small">已点亮 ${(guest.lit || []).length} / ${data.points.filter(point => point.key).length} · 游记 ${(guest.journal || []).length} 条 · 预约 ${(guest.bookings || []).length} 单</p></article>
           </section>
         </div>`;
     },

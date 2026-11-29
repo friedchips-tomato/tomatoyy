@@ -1,13 +1,14 @@
-// NODE_PATH=/Volumes/1t扩展盘/Codex项目/SD-Chinese-style-furniture/node_modules node prototype-paper-3d-full-coarse/tests/verify-r2-hit-targets.cjs
+// node prototype-paper-3d-full-coarse/tests/verify-r2-hit-targets.cjs [URL] [--vp=viewport]
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { chromium } = require("playwright-core");
+const { resolveChromiumPath } = require("../../prototype-paper/tests/browser.cjs");
 
 const URL_8943 = process.argv[2] && process.argv[2].startsWith("http")
   ? process.argv[2]
   : "http://127.0.0.1:8943/prototype-paper-3d-full-coarse/";
-const OUT_DIR = path.resolve(__dirname, "../screenshots/r2-hit-fix");
+const OUT_DIR = path.join(process.env.GUIDE_QA_OUTPUT_DIR || path.join(__dirname, "../screenshots"), "r2-hit-fix");
 fs.mkdirSync(OUT_DIR, { recursive: true });
 
 const ROUTES = ["flat", "R1", "R2", "R3"];
@@ -350,6 +351,7 @@ async function testSheetControls(page, isTouch, shotPath) {
 
 async function runViewport({ name, vw, vh, dpr, isTouch, reducedMotion = false }) {
   const browser = await chromium.launch({
+    executablePath: resolveChromiumPath(),
     headless: true,
     args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"]
   });

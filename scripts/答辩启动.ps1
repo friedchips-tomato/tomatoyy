@@ -398,8 +398,8 @@ async function intake() {
   return createIntakeServer({ dbPath, receiptKey, integrations, staff, merchants, tourism });
 }
 
-function staticSite() {
-  const root = join(checkout, 'prototype-paper');
+async function staticSite() {
+  const { guide3dPrefix, guide3dFiles } = await import(pathToFileURL(join(checkout, 'changdi-intake/guide-bridge/server.js')));
   const files = [
     'index.html', 'ops.html', 'pic-compare.html',
     'app.js', 'ops.js', 'ops.css', 'paper.css', 'styles.css',
@@ -408,8 +408,11 @@ function staticSite() {
     ...['qimingli', 'haiguan', 'museum', 'shuibutou', 'qilou', 'xinshi', 'xuding'].map(name => 'assets/card-' + name + '.jpg'),
     ...['crop', 'mount', 'stamp'].map(name => 'screenshots/h5/pic-' + name + '.png')
   ];
-  const paths = new Map(files.map(file => ['/prototype-paper/' + file, file]));
-  paths.set('/prototype-paper/', 'index.html');
+  const paths = new Map();
+  for (const [prefix, assets] of [['/prototype-paper/', files], [guide3dPrefix, guide3dFiles]]) {
+    for (const file of assets) paths.set(prefix + file, join(checkout, prefix.slice(1), file));
+    paths.set(prefix, paths.get(prefix + 'index.html'));
+  }
   const contentTypes = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8',
     '.js': 'text/javascript; charset=utf-8', '.jpg': 'image/jpeg', '.png': 'image/png' };
 
@@ -419,14 +422,13 @@ function staticSite() {
       response.writeHead(405, { Allow: 'GET, HEAD' }).end();
       return;
     }
-    const file = paths.get(request.url.split('?')[0]);
-    if (file) {
+    const target = paths.get(request.url.split('?')[0]);
+    if (target) {
       try {
-        const target = join(root, file);
         if (realpathSync(target) === target && lstatSync(target).nlink === 1) {
           const body = readFileSync(target);
           response.writeHead(200, {
-            'Content-Type': contentTypes[extname(file)], 'Content-Length': body.length
+            'Content-Type': contentTypes[extname(target)], 'Content-Length': body.length
           }).end(request.method === 'HEAD' ? undefined : body);
           return;
         }

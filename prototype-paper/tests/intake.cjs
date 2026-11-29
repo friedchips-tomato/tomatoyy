@@ -18,7 +18,7 @@ const { chromium } = require('playwright-core');
 const { resolveChromiumPath } = require('./browser.cjs');
 
 const root = path.resolve(__dirname, '..');
-const outDir = path.join(root, 'screenshots', 'intake');
+const outDir = path.join(process.env.GUIDE_QA_OUTPUT_DIR || path.join(root, 'screenshots'), 'intake');
 const executablePath = resolveChromiumPath();
 
 async function main() {
@@ -93,7 +93,6 @@ async function main() {
 
     // 2. 本机存储里不得出现私密凭证字段或私密凭证的值。
     const stored = await storageDump();
-    console.log('localStorage 快照：', stored);
     assert.doesNotMatch(stored, /privateLookupToken/);
     assert.doesNotMatch(stored, new RegExp(privateToken));
     assert.doesNotMatch(stored, /synthetic-private-contact/);
