@@ -1037,7 +1037,7 @@
       <article class="card">
         <h3>${escape(booking.name)} · ${escape(booking.slot)}</h3>
         <p class="small">${escape(booking.people)} 人 · 编号 ${escape(booking.id)}</p>
-        <p>模拟预约已提交，待讲解员确认（目标 30 分钟内）。</p>
+        <p>模拟预约已提交，待讲解员确认（演示数据，目标 30 分钟内回复）。</p>
         <p class="small">模拟预约不锁定真人档期，讲解员确认结果在「我的」查看。</p>
       </article>
       ${action("查看我的预约", "my-records", "my-bookings", "button wide")}`;
@@ -1259,13 +1259,14 @@
       <div class="menu-list">
         ${actionHtml(`<span>游记回听</span><small>${state.journal.length} 条 ›</small>`, "journal", "", "list-button")}
       </div>
-      <section class="stack" id="my-bookings"><h3 class="section-title">我的预约</h3>
+      <section class="stack" id="my-bookings"><h3 class="section-title">我的预约（模拟）</h3>
+        <p class="small">本机模拟预约演示，不锁定真人档期；状态为演示数据，非真实受理。</p>
         ${state.bookings.map(booking => {
           const status = bookingStatus(booking);
           return `<article class="card">
-          <div class="row"><h3>${escape(booking.name)}</h3><span class="tag ${status === "已确认" ? "ok" : status === "已婉拒" ? "warn" : ""}">${escape(status)}</span></div>
+          <div class="row"><h3>${escape(booking.name)}</h3><span class="tag ${status === "已确认" ? "ok" : status === "已婉拒" ? "warn" : ""}">${escape(status)}（演示）</span></div>
           <p>${escape(booking.slot)} · ${escape(booking.people)} 人</p>
-          <p class="small">编号 ${escape(booking.id || "—")}${status === "待确认" ? " · 待讲解员确认" : ""}</p>
+          <p class="small">编号 ${escape(booking.id || "—")} · 模拟预约</p>
         </article>`;
         }).join("") || '<p class="empty">暂无预约</p>'}
       </section>

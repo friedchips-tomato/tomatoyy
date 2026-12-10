@@ -1,6 +1,6 @@
 // 文案与层级回归（事项 116）。覆盖 M1/M2/M3 三处 UI 修复，不看图即可回归：
-//   M1 结果页标题随条数取词（0 条→暂无可选路线，N 条→N 条候选路线）+ 空态无路线卡；
-//   M2 预约三处口径（按钮/成功态标题/正文不锁定真人档期）；
+//   M1 结果页标题随条数取词（0 条→暂无可选路线，N 条→N 条候选路线）+ 空态无路线卡 + 换车场分支条数一致；
+//   M2 预约四处口径（按钮/成功态标题/正文不锁定真人档期/我的预约列表带演示限定）；
 //   M3 行程进行中同屏只有一个红色实心主操作（「模拟到站」），「继续」降为描边次按钮。
 // 用法：
 //   NODE_PATH=<含 playwright-core 的 node_modules> node prototype-paper/tests/ui-copy-and-hierarchy.cjs http://127.0.0.1:8931/prototype-paper/
@@ -40,6 +40,14 @@ async function main(url) {
     await page.locator('.skeleton').first().waitFor({ state: 'detached' }).catch(() => {});
   };
 
+  const openFromParking = async lotId => {
+    await tap('menu', 'services');
+    await tap('service-tab', 'parking');
+    await page.locator(`[data-action="parking-route"][data-id="${lotId}"]`).waitFor();
+    await tap('parking-route', lotId);
+    await page.locator('#sheet[data-kind="route"]').waitFor();
+  };
+
   try {
     await page.goto(url);
     await page.evaluate(() => localStorage.clear());
@@ -70,6 +78,19 @@ async function main(url) {
     console.log('PASS · M1 标题 2 条 → 「2 条候选路线」');
     await close();
 
+    // 换车场（changedOrigin）分支：标题条数与实际卡片数仍一致（自驾从 P2 进入，R3 原生起点为 P1）
+    await openFromParking('P2');
+    await tap('duration', '30');
+    await tap('generate');
+    await page.locator('#sheet[data-kind="route-results"]').waitFor();
+    await page.locator('.skeleton').first().waitFor({ state: 'detached' }).catch(() => {});
+    assert((await sheetText()).includes('新起点总耗时未知'), '应处于换车场 changedOrigin 分支');
+    const changedCards = await page.locator('.route-card').count();
+    assert.equal(changedCards, 1, '换到 P2 后应仍只 1 条（R3）');
+    assert.equal(await title(), `${changedCards} 条候选路线`, '换车场分支标题条数应与实际卡片数一致');
+    console.log('PASS · M1 换车场分支：标题「1 条候选路线」与 1 张卡片一致');
+    await close();
+
     // 3 条：演示数据任何模式下最多 2 条同屏（步行 R1+R2，自驾 R3）。为覆盖「3 条」口径，
     // 临时注入一条同长的步行示范路线（只读内存，不落盘），验证标题公式对 N=3 同样成立。
     await page.evaluate(() => {
@@ -82,9 +103,10 @@ async function main(url) {
     console.log('PASS · M1 标题 3 条 → 「3 条候选路线」');
     await close();
 
-    // —— M2 · 预约三处口径 ——
+    // —— M2 · 预约四处口径 ——
     await tap('menu', 'services');
     await page.locator('#sheet[data-kind="services"]').waitFor();
+    await tap('service-tab', 'guides');
     const guide = data.guides[0];
     await tap('book', guide.id);
     await page.locator('#sheet[data-kind="booking"]').waitFor();
@@ -104,7 +126,30 @@ async function main(url) {
     assert(successText.includes('模拟预约不锁定真人档期'), '成功态正文应写明不锁定真人档期');
     assert(successText.includes('模拟预约已提交'), '成功态正文应出现「模拟预约已提交」');
     assert(!/已受理|提交成功/.test(successText), '不得出现「已受理」「提交成功」越界字样');
-    console.log('PASS · M2 预约三处口径：按钮「提交模拟预约」/ 标题「模拟预约已提交」/ 正文不锁定真人档期');
+    console.log('PASS · M2 预约四处口径：按钮「提交模拟预约」/ 标题「模拟预约已提交」/ 正文不锁定真人档期 / 我的预约列表带演示限定');
+    await close();
+
+    // M2 第四处：我的预约列表（mine 页）必须含模拟/演示字样，状态词不伪装真实受理
+    const bookingId = await page.evaluate(() => JSON.parse(localStorage.getItem('cd-paper-v1')).bookings[0]?.id);
+    await tap('menu', 'mine');
+    await page.locator('#sheet[data-kind="mine"]').waitFor();
+    let mineText = await page.locator('#my-bookings').innerText();
+    assert(/模拟|演示/.test(mineText), '我的预约列表应含「模拟」/「演示」字样');
+    assert(!/已确认(?!（演示）)/.test(mineText), '「已确认」不得无演示限定出现');
+    // 模拟运营台把该预约置为「已确认」，验证列表里显示为「已确认（演示）」而非裸「已确认」
+    await page.evaluate(id => {
+      const ops = JSON.parse(localStorage.getItem('cd-paper-ops-v1') || '{}');
+      ops.bookings = { ...(ops.bookings || {}), [id]: '已确认' };
+      localStorage.setItem('cd-paper-ops-v1', JSON.stringify(ops));
+    }, bookingId);
+    await page.reload();
+    await waitMap();
+    await tap('menu', 'mine');
+    await page.locator('#sheet[data-kind="mine"]').waitFor();
+    mineText = await page.locator('#my-bookings').innerText();
+    assert(mineText.includes('已确认（演示）'), '运营台置「已确认」后列表应显示「已确认（演示）」');
+    assert(!/已确认(?!（演示）)/.test(mineText), '不得出现无演示限定的「已确认」');
+    console.log('PASS · M2 我的预约列表：含模拟/演示字样，状态词带演示限定（无裸「已确认」）');
     await close();
 
     // —— M3 · 行程进行中同屏只有一个红色实心主操作 ——
@@ -130,7 +175,7 @@ async function main(url) {
     console.log('PASS · M3 行程同屏仅 1 个红色实心主操作（模拟到站），继续/结束行程/行程单均为描边');
 
     assert.equal(errors.length, 0, `控制台错误：${errors.join(' | ')}`);
-    console.log('文案与层级回归通过 · M1 标题随条数 + 空态无卡片 / M2 预约口径 / M3 唯一主操作 · 控制台错误 0');
+    console.log('文案与层级回归通过 · M1 标题随条数 + 空态无卡片 + 换车场一致 / M2 预约四处口径 / M3 唯一主操作 · 控制台错误 0');
   } finally {
     await browser.close();
   }

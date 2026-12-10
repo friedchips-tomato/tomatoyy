@@ -226,6 +226,7 @@ async function main(url) {
     const obtained = keys.filter(p => lit.includes(p.id));
     await page.waitForFunction(n => document.querySelectorAll('.album img').length === n, obtained.length);
     assert((await page.locator('#my-bookings').innerText()).includes(guide.name));
+    assert(/模拟|演示/.test(await page.locator('#my-bookings').innerText()), '我的预约应含模拟/演示字样');
     assert((await page.locator('#my-requests').innerText()).includes('本机历史演示记录'));
     assert.equal(((await saved())?.requests || []).length, 0);
     await shot('22-mine', '个人页 · 卡册');
