@@ -133,7 +133,7 @@ async function main(url) {
     assert.equal(await page.locator('.route-card').count(), 2);
     const routeIds = await page.evaluate(() => [...document.querySelectorAll('.route-card')].map(el => el.getAttribute('data-route-id')));
     assert.deepEqual(routeIds, ['R1', 'R2']);
-    await shot('09-route-results', '两条候选路线');
+    await shot('09-route-results', '候选路线');
     const routeId = 'R1';
     const route = data.routes.find(r => r.id === routeId);
     await tap('adopt', routeId);

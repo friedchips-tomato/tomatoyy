@@ -91,6 +91,9 @@ async function main(url) {
     const submitButton = page.locator('form[data-form="booking"] button[type="submit"]');
     assert.equal(await submitButton.innerText(), '提交模拟预约', '预约按钮应为「提交模拟预约」');
     assert(!(await sheetText()).includes('提交预约'), '不得残留旧「提交预约」字样');
+    // 预约表单页本身也要写明模拟口径 + 不锁定真人档期（不仅成功页）
+    assert((await sheetText()).includes('模拟预约不锁定真人档期'), '预约表单页应写明不锁定真人档期');
+    assert(!(await sheetText()).includes('提交后由讲解员确认'), '预约表单页不应再写「提交后由讲解员确认」真预约口径');
     await page.locator('.chip.slot').nth(1).tap();
     await page.locator('[name=people]').fill('2');
     await submitButton.tap();

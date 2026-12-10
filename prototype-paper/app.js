@@ -1023,7 +1023,7 @@
         </div></fieldset>
         <label class="field">人数<input name="people" type="number" inputmode="numeric" min="1" max="30" step="1" value="1" required></label>
         <button class="button primary wide" type="submit">提交模拟预约</button>
-        <p class="small">提交后由讲解员确认，目标 30 分钟内回复；确认结果在「我的」查看。</p>
+        <p class="small">模拟预约不锁定真人档期，讲解员确认结果在「我的」查看。</p>
       </form>`;
   }
 

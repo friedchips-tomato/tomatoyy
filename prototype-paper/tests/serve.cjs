@@ -1,10 +1,10 @@
-// 极简静态服务器（事项 116 用）：仓库根目录，端口 8931，正确 MIME 类型。
-// 用法：node serve.cjs
+// 极简静态服务器（事项 116 用）：以仓库根目录为站点根，端口 8931，正确 MIME 类型。
+// 用法：node prototype-paper/tests/serve.cjs
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const ROOT = __dirname;
+const ROOT = path.resolve(__dirname, '..', '..');
 const PORT = 8931;
 
 const MIME = {
