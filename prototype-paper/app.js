@@ -456,7 +456,7 @@
     const { route, index } = state.route;
     return `<div class="resume-info"><span class="kicker">继续游览</span>
       <strong>${escape(route.name)} · 第 ${index + 1} 站 / 共 ${route.points.length} 站</strong></div>
-      <div class="actions">${action("继续", "resume", "", "button primary")}${action("结束行程", "end-route", "", "button")}</div>`;
+      <div class="actions">${action("继续", "resume", "", "button")}${action("结束行程", "end-route", "", "button")}</div>`;
   }
 
   function renderResumeBar() {
@@ -490,9 +490,9 @@
   }
 
   const sheetTitles = {
-    route: ["沿街行程单", "按兴趣排一条路"], "route-results": ["三条候选路线", "推荐"], itinerary: ["行程单", "沿街行程"],
+    route: ["沿街行程单", "按兴趣排一条路"], itinerary: ["行程单", "沿街行程"],
     scan: ["扫码到站", "演示"], services: ["服务", "游客服务"], booking: ["预约讲解员", "服务 · 讲解"],
-    "booking-success": ["预约已提交", "服务 · 讲解"],
+    "booking-success": ["模拟预约已提交", "服务 · 讲解"],
     mine: ["我的", "本机记录"], journal: ["游记回听", "我的"], complete: ["路线完成", "沿街行程"]
   };
 
@@ -557,6 +557,11 @@
         ? (state.sheet.arrival ? "到站讲解" : "讲解") + " · " + langInfo[state.lang].label
         : kind === "detail" ? `${point.category} · ${point.name_en}` : point.category + (point.parking ? " · 示范数据" : "");
       return [shortName(point), kicker];
+    }
+    if (kind === "route-results") {
+      // 结果页标题随实际条数取词，不再固定写「三条」（0 条 → 暂无可选路线）。
+      const count = state.routePreview.length;
+      return [count === 0 ? "暂无可选路线" : `${count} 条候选路线`, "推荐"];
     }
     const [title, kicker] = sheetTitles[kind];
     return [title, kicker];
@@ -1017,7 +1022,7 @@
           ${guide.slots.map((slot, index) => `<label class="chip slot"><input class="sr-only" type="radio" name="slot" value="${escape(slot)}" ${index ? "" : "required"}>${escape(slot)}</label>`).join("")}
         </div></fieldset>
         <label class="field">人数<input name="people" type="number" inputmode="numeric" min="1" max="30" step="1" value="1" required></label>
-        <button class="button primary wide" type="submit">提交预约</button>
+        <button class="button primary wide" type="submit">提交模拟预约</button>
         <p class="small">提交后由讲解员确认，目标 30 分钟内回复；确认结果在「我的」查看。</p>
       </form>`;
   }
@@ -1028,11 +1033,12 @@
 
   function renderBookingSuccess() {
     const booking = state.bookings[0];
-    return `<div class="complete-seal" aria-hidden="true">已<br>提交</div>
+    return `<div class="complete-seal" aria-hidden="true">模拟预约<br>已提交</div>
       <article class="card">
         <h3>${escape(booking.name)} · ${escape(booking.slot)}</h3>
         <p class="small">${escape(booking.people)} 人 · 编号 ${escape(booking.id)}</p>
-        <p>已提交，待讲解员确认（目标 30 分钟内）</p>
+        <p>模拟预约已提交，待讲解员确认（目标 30 分钟内）。</p>
+        <p class="small">模拟预约不锁定真人档期，讲解员确认结果在「我的」查看。</p>
       </article>
       ${action("查看我的预约", "my-records", "my-bookings", "button wide")}`;
   }

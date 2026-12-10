@@ -179,9 +179,9 @@ async function main(url) {
     await page.locator('.chip.slot').nth(1).tap();
     await page.locator('[name=people]').fill('2');
     await shot('16-booking', '讲解预约');
-    await page.getByText('提交预约', { exact: true }).tap();
-    assert((await page.locator('#sheet-body').innerText()).includes('已提交，待讲解员确认'));
-    await shot('17-booking-success', '预约已提交');
+    await page.getByText('提交模拟预约', { exact: true }).tap();
+    assert((await page.locator('#sheet-body').innerText()).includes('模拟预约已提交，待讲解员确认'));
+    await shot('17-booking-success', '模拟预约已提交');
     await close();
 
     await tap('menu', 'services');
