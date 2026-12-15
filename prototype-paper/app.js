@@ -456,7 +456,7 @@
     const { route, index } = state.route;
     return `<div class="resume-info"><span class="kicker">继续游览</span>
       <strong>${escape(route.name)} · 第 ${index + 1} 站 / 共 ${route.points.length} 站</strong></div>
-      <div class="actions">${action("继续", "resume", "", "button primary")}${action("结束行程", "end-route", "", "button")}</div>`;
+      <div class="actions">${action("继续", "resume", "", "button")}${action("结束行程", "end-route", "", "button")}</div>`;
   }
 
   function renderResumeBar() {
@@ -490,9 +490,9 @@
   }
 
   const sheetTitles = {
-    route: ["沿街行程单", "按兴趣排一条路"], "route-results": ["三条候选路线", "推荐"], itinerary: ["行程单", "沿街行程"],
+    route: ["沿街行程单", "按兴趣排一条路"], itinerary: ["行程单", "沿街行程"],
     scan: ["扫码到站", "演示"], services: ["服务", "游客服务"], booking: ["预约讲解员", "服务 · 讲解"],
-    "booking-success": ["预约已提交", "服务 · 讲解"],
+    "booking-success": ["模拟预约已提交", "服务 · 讲解"],
     mine: ["我的", "本机记录"], journal: ["游记回听", "我的"], complete: ["路线完成", "沿街行程"]
   };
 
@@ -557,6 +557,11 @@
         ? (state.sheet.arrival ? "到站讲解" : "讲解") + " · " + langInfo[state.lang].label
         : kind === "detail" ? `${point.category} · ${point.name_en}` : point.category + (point.parking ? " · 示范数据" : "");
       return [shortName(point), kicker];
+    }
+    if (kind === "route-results") {
+      // 结果页标题随实际条数取词，不再固定写「三条」（0 条 → 暂无可选路线）。
+      const count = state.routePreview.length;
+      return [count === 0 ? "暂无可选路线" : `${count} 条候选路线`, "推荐"];
     }
     const [title, kicker] = sheetTitles[kind];
     return [title, kicker];
@@ -1017,8 +1022,8 @@
           ${guide.slots.map((slot, index) => `<label class="chip slot"><input class="sr-only" type="radio" name="slot" value="${escape(slot)}" ${index ? "" : "required"}>${escape(slot)}</label>`).join("")}
         </div></fieldset>
         <label class="field">人数<input name="people" type="number" inputmode="numeric" min="1" max="30" step="1" value="1" required></label>
-        <button class="button primary wide" type="submit">提交预约</button>
-        <p class="small">提交后由讲解员确认，目标 30 分钟内回复；确认结果在「我的」查看。</p>
+        <button class="button primary wide" type="submit">提交模拟预约</button>
+        <p class="small">模拟预约不锁定真人档期，讲解员确认结果在「我的」查看。</p>
       </form>`;
   }
 
@@ -1028,11 +1033,12 @@
 
   function renderBookingSuccess() {
     const booking = state.bookings[0];
-    return `<div class="complete-seal" aria-hidden="true">已<br>提交</div>
+    return `<div class="complete-seal" aria-hidden="true">模拟预约<br>已提交</div>
       <article class="card">
         <h3>${escape(booking.name)} · ${escape(booking.slot)}</h3>
         <p class="small">${escape(booking.people)} 人 · 编号 ${escape(booking.id)}</p>
-        <p>已提交，待讲解员确认（目标 30 分钟内）</p>
+        <p>模拟预约已提交，待讲解员确认（演示数据，目标 30 分钟内回复）。</p>
+        <p class="small">模拟预约不锁定真人档期，讲解员确认结果在「我的」查看。</p>
       </article>
       ${action("查看我的预约", "my-records", "my-bookings", "button wide")}`;
   }
@@ -1253,13 +1259,14 @@
       <div class="menu-list">
         ${actionHtml(`<span>游记回听</span><small>${state.journal.length} 条 ›</small>`, "journal", "", "list-button")}
       </div>
-      <section class="stack" id="my-bookings"><h3 class="section-title">我的预约</h3>
+      <section class="stack" id="my-bookings"><h3 class="section-title">我的预约（模拟）</h3>
+        <p class="small">本机模拟预约演示，不锁定真人档期；状态为演示数据，非真实受理。</p>
         ${state.bookings.map(booking => {
           const status = bookingStatus(booking);
           return `<article class="card">
-          <div class="row"><h3>${escape(booking.name)}</h3><span class="tag ${status === "已确认" ? "ok" : status === "已婉拒" ? "warn" : ""}">${escape(status)}</span></div>
+          <div class="row"><h3>${escape(booking.name)}</h3><span class="tag ${status === "已确认" ? "ok" : status === "已婉拒" ? "warn" : ""}">${escape(status)}（演示）</span></div>
           <p>${escape(booking.slot)} · ${escape(booking.people)} 人</p>
-          <p class="small">编号 ${escape(booking.id || "—")}${status === "待确认" ? " · 待讲解员确认" : ""}</p>
+          <p class="small">编号 ${escape(booking.id || "—")} · 模拟预约</p>
         </article>`;
         }).join("") || '<p class="empty">暂无预约</p>'}
       </section>

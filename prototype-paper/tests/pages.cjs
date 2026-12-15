@@ -133,7 +133,7 @@ async function main(url) {
     assert.equal(await page.locator('.route-card').count(), 2);
     const routeIds = await page.evaluate(() => [...document.querySelectorAll('.route-card')].map(el => el.getAttribute('data-route-id')));
     assert.deepEqual(routeIds, ['R1', 'R2']);
-    await shot('09-route-results', '两条候选路线');
+    await shot('09-route-results', '候选路线');
     const routeId = 'R1';
     const route = data.routes.find(r => r.id === routeId);
     await tap('adopt', routeId);
@@ -179,9 +179,9 @@ async function main(url) {
     await page.locator('.chip.slot').nth(1).tap();
     await page.locator('[name=people]').fill('2');
     await shot('16-booking', '讲解预约');
-    await page.getByText('提交预约', { exact: true }).tap();
-    assert((await page.locator('#sheet-body').innerText()).includes('已提交，待讲解员确认'));
-    await shot('17-booking-success', '预约已提交');
+    await page.getByText('提交模拟预约', { exact: true }).tap();
+    assert((await page.locator('#sheet-body').innerText()).includes('模拟预约已提交，待讲解员确认'));
+    await shot('17-booking-success', '模拟预约已提交');
     await close();
 
     await tap('menu', 'services');
@@ -226,6 +226,7 @@ async function main(url) {
     const obtained = keys.filter(p => lit.includes(p.id));
     await page.waitForFunction(n => document.querySelectorAll('.album img').length === n, obtained.length);
     assert((await page.locator('#my-bookings').innerText()).includes(guide.name));
+    assert(/模拟|演示/.test(await page.locator('#my-bookings').innerText()), '我的预约应含模拟/演示字样');
     assert((await page.locator('#my-requests').innerText()).includes('本机历史演示记录'));
     assert.equal(((await saved())?.requests || []).length, 0);
     await shot('22-mine', '个人页 · 卡册');
